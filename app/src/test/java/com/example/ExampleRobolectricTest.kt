@@ -5,21 +5,27 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.local.MediaRepository
-import com.example.data.model.SampleStreams
+import com.example.data.model.DirectStreamPresets
+import com.example.data.model.VideoItem
+import com.example.data.model.extractYouTubeVideoId
 import com.example.media.PlaybackService
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -80,33 +86,52 @@ class ExampleRobolectricTest {
         val db = AppDatabase.getInstance(context)
         val repo = MediaRepository(db.mediaDao())
 
-        val sample = SampleStreams.items.first()
+        val sample = DirectStreamPresets.items.first()
         repo.savePlaybackProgress(sample, positionMs = 24_000L, durationMs = 52_000L)
         val saved = repo.getSavedPosition(sample.url)
         assertNotNull(saved)
         assertEquals(24_000L, saved?.positionMs)
 
-        repo.replaceQueue(SampleStreams.items.take(2))
+        repo.replaceQueue(DirectStreamPresets.items.take(2))
         val q = repo.queue.first()
         assertEquals(2, q.size)
         assertEquals(sample.url, q.first().url)
     }
 
     @Test
+    fun `youtube trailer url extraction identifies watch short and embed links`() {
+        assertEquals("dQw4w9WgXcQ", extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertEquals("dQw4w9WgXcQ", extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ?si=123"))
+        assertEquals("dQw4w9WgXcQ", extractYouTubeVideoId("https://www.youtube.com/embed/dQw4w9WgXcQ"))
+
+        val ytItem = VideoItem(
+            id = "yt_demo",
+            title = "Official Movie Trailer",
+            url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        )
+        assertTrue(ytItem.isYouTube)
+        assertFalse(DirectStreamPresets.items.first().isYouTube)
+    }
+
+    @Test
     fun `main activity launches and navigates across library queue settings and dialogs`() {
         composeRule.waitForIdle()
 
-        // Top bar branding & Library quick actions
+        // Top bar branding & Library quick actions + YouTube trailer controls
         composeRule.onNodeWithText("Video Player-YV").assertIsDisplayed()
         composeRule.onNodeWithTag("open_url_button").assertIsDisplayed()
         composeRule.onNodeWithTag("pick_local_video_button").assertIsDisplayed()
         composeRule.onNodeWithTag("how_to_connect_tv_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_lazy_column").performScrollToNode(hasTestTag("trailer_search_input"))
+        composeRule.onNodeWithTag("trailer_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("category_chip_TRENDING").assertIsDisplayed()
 
-        // Open Stream URL dialog
+        // Open Stream URL dialog (scroll back up to Quick-Action strip)
+        composeRule.onNodeWithTag("library_lazy_column").performScrollToNode(hasTestTag("open_url_button"))
         composeRule.onNodeWithTag("open_url_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Open Stream URL").assertIsDisplayed()
-        composeRule.onNodeWithTag("stream_url_input").performTextInput("https://media.w3.org/2010/05/bunny/trailer.mp4")
+        composeRule.onNodeWithText("Open Stream or YouTube URL").assertIsDisplayed()
+        composeRule.onNodeWithTag("stream_url_input").performTextInput("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         composeRule.onNodeWithText("Cancel").performClick()
         composeRule.waitForIdle()
 

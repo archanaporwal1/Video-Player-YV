@@ -61,8 +61,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.cache.DownloadSnapshot
 import com.example.data.local.WatchHistoryEntity
+import com.example.data.model.DirectStreamPresets
 import com.example.data.model.RepeatModeOption
-import com.example.data.model.SampleStreams
 import com.example.data.model.VideoItem
 import com.example.ui.player.formatDurationMs
 
@@ -144,7 +144,7 @@ fun QueueAndOfflineScreen(
                 downloads = downloads.values.toList(),
                 totalCacheBytes = totalCacheBytes,
                 onPlayCached = { snap ->
-                    val sample = SampleStreams.items.firstOrNull { it.url == snap.contentId }
+                    val sample = DirectStreamPresets.items.firstOrNull { it.url == snap.contentId }
                     val item = sample ?: VideoItem(
                         id = "cached_${snap.contentId.hashCode()}",
                         title = snap.title,

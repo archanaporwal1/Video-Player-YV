@@ -74,21 +74,27 @@ import com.example.data.model.RepeatModeOption
 import com.example.data.model.SleepTimerOption
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.ThemeMode
+import com.example.data.model.TrailerCategory
 import com.example.data.model.VideoItem
 import com.example.ui.player.HowToConnectTvDialog
 import com.example.ui.player.OpenStreamUrlDialog
 import com.example.ui.player.PlayerUiState
 import com.example.ui.player.SpeedAndSleepSheet
 import com.example.ui.player.SubtitleSettingsSheet
+import com.example.ui.player.TrailerFeedState
 import com.example.ui.player.VideoPlayerScreen
+import com.example.ui.player.YouTubePlayerController
 import com.example.ui.player.formatDurationMs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainAppScaffold(
     player: Player?,
+    youtubeController: YouTubePlayerController,
+    youtubeStartMs: Long,
     deviceInfo: DeviceInfo?,
     uiState: PlayerUiState,
+    trailerFeed: TrailerFeedState,
     themeMode: ThemeMode,
     subtitleStyle: SubtitleStyleConfig,
     queue: List<VideoItem>,
@@ -97,6 +103,12 @@ fun MainAppScaffold(
     totalCacheBytes: Long,
     autoPlayNext: Boolean,
     repeatMode: RepeatModeOption,
+    onSelectTrailerCategory: (TrailerCategory) -> Unit,
+    onTrailerSearchQueryChange: (String) -> Unit,
+    onTrailerSearchSubmit: () -> Unit,
+    onRefreshTrailers: () -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
+    onPlayFallbackVideo: () -> Unit,
     onPlayVideo: (VideoItem, Long?) -> Unit,
     onOpenCustomUrl: (String, String) -> Unit,
     onPickLocalVideo: () -> Unit,
@@ -115,7 +127,6 @@ fun MainAppScaffold(
     onCycleRepeatMode: () -> Unit,
     onDeleteHistoryItem: (String) -> Unit,
     onClearHistory: () -> Unit,
-    onCacheOffline: (VideoItem) -> Unit,
     onRemoveCache: (String) -> Unit,
     onClearAllCache: () -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
@@ -139,7 +150,11 @@ fun MainAppScaffold(
     onPlayPrev: () -> Unit,
     onRetry: () -> Unit,
     onAcceptResume: () -> Unit,
-    onDismissResume: () -> Unit
+    onDismissResume: () -> Unit,
+    onYouTubeReady: () -> Unit,
+    onYouTubeStateChanged: (Boolean, Boolean, Boolean) -> Unit,
+    onYouTubeProgress: (Long, Long) -> Unit,
+    onYouTubeError: (String) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showOpenUrlDialog by remember { mutableStateOf(false) }
@@ -287,16 +302,19 @@ fun MainAppScaffold(
                         ) {
                             when (selectedTab) {
                                 0 -> LibraryScreen(
+                                    trailerFeed = trailerFeed,
                                     watchHistory = watchHistory,
-                                    downloads = downloads,
                                     currentPlayingUrl = uiState.currentVideo?.url,
+                                    onSelectCategory = onSelectTrailerCategory,
+                                    onSearchQueryChange = onTrailerSearchQueryChange,
+                                    onSearchSubmit = onTrailerSearchSubmit,
+                                    onRefreshTrailers = onRefreshTrailers,
                                     onPlayVideo = onPlayVideo,
                                     onAddToQueue = onAddToQueue,
+                                    onOpenExternalUrl = onOpenExternalUrl,
                                     onOpenUrlDialog = { showOpenUrlDialog = true },
                                     onPickLocalVideo = onPickLocalVideo,
-                                    onOpenTvGuide = { showTvGuideDialog = true },
-                                    onCacheOffline = onCacheOffline,
-                                    onRemoveCache = onRemoveCache
+                                    onOpenTvGuide = { showTvGuideDialog = true }
                                 )
                                 1 -> QueueAndOfflineScreen(
                                     queue = queue,
@@ -337,6 +355,8 @@ fun MainAppScaffold(
         if (uiState.isPlayerExpanded || uiState.isInPipMode) {
             VideoPlayerScreen(
                 player = player,
+                youtubeController = youtubeController,
+                youtubeStartMs = youtubeStartMs,
                 uiState = uiState,
                 subtitleStyle = subtitleStyle,
                 onCollapse = onCollapsePlayer,
@@ -363,7 +383,11 @@ fun MainAppScaffold(
                 onDismissResume = onDismissResume,
                 onToggleSubtitlesEnabled = {
                     onUpdateSubtitleStyle(subtitleStyle.copy(enabled = !subtitleStyle.enabled))
-                }
+                },
+                onYouTubeReady = onYouTubeReady,
+                onYouTubeStateChanged = onYouTubeStateChanged,
+                onYouTubeProgress = onYouTubeProgress,
+                onYouTubeError = onYouTubeError
             )
         }
     }
@@ -379,12 +403,7 @@ fun MainAppScaffold(
     if (showTvGuideDialog) {
         HowToConnectTvDialog(
             onOpenRemotePreview = {
-                onToggleCastPreview(true)
-                if (uiState.currentVideo != null) {
-                    onExpandPlayer()
-                } else {
-                    onPlayVideo(com.example.data.model.SampleStreams.items.first(), null)
-                }
+                onPlayFallbackVideo()
             },
             onDismiss = { showTvGuideDialog = false }
         )

@@ -35,16 +35,20 @@ import com.example.data.local.MediaRepository
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.WatchHistoryEntity
 import com.example.data.model.AspectRatioMode
+import com.example.data.model.DirectStreamPresets
 import com.example.data.model.RepeatModeOption
-import com.example.data.model.SampleStreams
 import com.example.data.model.SleepTimerOption
 import com.example.data.model.SubtitleCue
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.ThemeMode
+import com.example.data.model.TrailerCategory
 import com.example.data.model.VideoItem
+import com.example.data.model.extractYouTubeVideoId
+import com.example.data.remote.YouTubeTrailerRepository
 import com.example.media.CastSupport
 import com.example.media.PlaybackService
 import com.example.media.SubtitleParser
+import com.example.ui.player.YouTubePlayerController
 import androidx.mediarouter.media.MediaRouter
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +66,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import kotlin.math.roundToInt
+
+data class TrailerFeedState(
+    val trailers: List<VideoItem> = emptyList(),
+    val selectedCategory: TrailerCategory = TrailerCategory.TRENDING,
+    val searchQuery: String = "",
+    val isLoading: Boolean = true,
+    val isSearchMode: Boolean = false,
+    val errorMessage: String? = null
+)
 
 data class TrackOptionUi(
     val id: String,
@@ -111,6 +124,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val database = AppDatabase.getInstance(appContext)
     private val repository = MediaRepository(database.mediaDao())
     private val prefsRepo = UserPreferencesRepository(appContext)
+    private val trailerRepository = YouTubeTrailerRepository()
+
+    val youtubeController = YouTubePlayerController()
+
+    private val _trailerFeed = MutableStateFlow(TrailerFeedState())
+    val trailerFeed: StateFlow<TrailerFeedState> = _trailerFeed.asStateFlow()
 
     private val _uiState = MutableStateFlow(
         PlayerUiState(volumeLevel = readSystemVolumeFraction())
@@ -151,8 +170,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var speedBeforeTemp2x: Float = 1.0f
     private var sleepTimerJob: Job? = null
     private var positionTickerJob: Job? = null
+    private var trailerFetchJob: Job? = null
     private var lastHistorySaveMs: Long = 0L
     private var pendingPlayRequest: Triple<VideoItem, Boolean, Long?>? = null
+    private var activeYouTubeStartMs: Long = 0L
+    private var manualCastPreview: Boolean = false
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -184,8 +206,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) {
             _deviceInfoFlow.value = deviceInfo
-            val remote = deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
-            val routeName = if (remote) resolveActiveCastDeviceName() else null
+            val remote = (deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) || manualCastPreview
+            val routeName = if (deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) resolveActiveCastDeviceName() else null
             _uiState.update {
                 it.copy(
                     isCastingRemote = remote,
@@ -263,25 +285,121 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     init {
         connectToService()
         startPositionTicker()
-        seedQueueIfEmpty()
+        loadTrailersForCategory(TrailerCategory.TRENDING)
+        cleanLegacySeededEntries()
     }
 
-    private fun seedQueueIfEmpty() {
+    private fun cleanLegacySeededEntries() {
         viewModelScope.launch {
-            val currentQueue = repository.queue.first()
-            val alreadySeeded = prefsRepo.hasSeededQueue.first()
-            val hasLegacy403 = currentQueue.any {
-                it.url.contains("commondatastorage.googleapis.com/gtv-videos-bucket/sample")
-            }
-            if ((!alreadySeeded && currentQueue.isEmpty()) || hasLegacy403) {
-                repository.replaceQueue(SampleStreams.items.take(3))
-                prefsRepo.setHasSeededQueue(true)
-            } else if (!alreadySeeded && currentQueue.isNotEmpty()) {
-                prefsRepo.setHasSeededQueue(true)
-            }
             repository.watchHistory.first()
                 .filter { it.url.contains("commondatastorage.googleapis.com/gtv-videos-bucket/sample") }
                 .forEach { repository.deleteHistory(it.url) }
+        }
+    }
+
+    fun selectTrailerCategory(category: TrailerCategory) {
+        _trailerFeed.update {
+            it.copy(
+                selectedCategory = category,
+                searchQuery = "",
+                isSearchMode = false
+            )
+        }
+        loadTrailersForCategory(category, forceRefresh = false)
+    }
+
+    fun updateTrailerSearchQuery(query: String) {
+        _trailerFeed.update { it.copy(searchQuery = query) }
+        if (query.isBlank() && _trailerFeed.value.isSearchMode) {
+            selectTrailerCategory(_trailerFeed.value.selectedCategory)
+        }
+    }
+
+    fun searchYouTubeTrailers(queryInput: String = _trailerFeed.value.searchQuery) {
+        val clean = queryInput.trim()
+        if (clean.isBlank()) {
+            selectTrailerCategory(_trailerFeed.value.selectedCategory)
+            return
+        }
+        trailerFetchJob?.cancel()
+        trailerFetchJob = viewModelScope.launch {
+            _trailerFeed.update {
+                it.copy(
+                    searchQuery = clean,
+                    isSearchMode = true,
+                    isLoading = true,
+                    errorMessage = null
+                )
+            }
+            val result = trailerRepository.searchTrailers(clean)
+            result.onSuccess { items ->
+                _trailerFeed.update {
+                    it.copy(
+                        trailers = items,
+                        isLoading = false,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { err ->
+                _trailerFeed.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = err.localizedMessage ?: "Failed to search YouTube trailers."
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshTrailers() {
+        val state = _trailerFeed.value
+        if (state.isSearchMode && state.searchQuery.isNotBlank()) {
+            searchYouTubeTrailers(state.searchQuery)
+        } else {
+            loadTrailersForCategory(state.selectedCategory, forceRefresh = true)
+        }
+    }
+
+    private fun loadTrailersForCategory(category: TrailerCategory, forceRefresh: Boolean = false) {
+        trailerFetchJob?.cancel()
+        trailerFetchJob = viewModelScope.launch {
+            _trailerFeed.update { it.copy(isLoading = true, errorMessage = null) }
+            val result = trailerRepository.getTrailersForCategory(category, forceRefresh)
+            result.onSuccess { items ->
+                _trailerFeed.update {
+                    it.copy(
+                        trailers = items,
+                        isLoading = false,
+                        errorMessage = null
+                    )
+                }
+                seedQueueWithTrailersIfNeeded(items)
+            }.onFailure { err ->
+                _trailerFeed.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = err.localizedMessage ?: "Unable to fetch YouTube trailers."
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun seedQueueWithTrailersIfNeeded(trailers: List<VideoItem>) {
+        if (trailers.isEmpty()) return
+        val currentQueue = repository.queue.first()
+        val alreadySeeded = prefsRepo.hasSeededQueue.first()
+        val legacyUrls = setOf(
+            "https://download.blender.org/durian/trailer/sintel_trailer-720p.mp4",
+            "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+            "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4"
+        )
+        val isOnlyLegacyDefault = currentQueue.isNotEmpty() && currentQueue.all { it.url in legacyUrls }
+        if ((!alreadySeeded && currentQueue.isEmpty()) || isOnlyLegacyDefault) {
+            repository.replaceQueue(trailers.take(3))
+            prefsRepo.setHasSeededQueue(true)
+        } else if (!alreadySeeded && currentQueue.isNotEmpty()) {
+            prefsRepo.setHasSeededQueue(true)
         }
     }
 
@@ -315,22 +433,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         positionTickerJob?.cancel()
         positionTickerJob = viewModelScope.launch {
             while (isActive) {
-                val player = activeController
-                if (player != null && _uiState.value.currentVideo != null) {
-                    val pos = player.currentPosition.coerceAtLeast(0L)
-                    val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
-                    val buf = player.bufferedPosition.coerceAtLeast(0L)
-                    _uiState.update {
-                        it.copy(
-                            currentPositionMs = pos,
-                            durationMs = dur,
-                            bufferedPositionMs = buf,
-                            isPlaying = player.isPlaying
-                        )
+                val activeVideo = _uiState.value.currentVideo
+                if (activeVideo != null && !activeVideo.isYouTube) {
+                    val player = activeController
+                    if (player != null) {
+                        val pos = player.currentPosition.coerceAtLeast(0L)
+                        val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+                        val buf = player.bufferedPosition.coerceAtLeast(0L)
+                        _uiState.update {
+                            it.copy(
+                                currentPositionMs = pos,
+                                durationMs = dur,
+                                bufferedPositionMs = buf,
+                                isPlaying = player.isPlaying
+                            )
+                        }
+                        refreshActiveSubtitleText()
+                        val now = System.currentTimeMillis()
+                        if (player.isPlaying && now - lastHistorySaveMs > 4_000L) {
+                            lastHistorySaveMs = now
+                            saveCurrentProgressNow()
+                        }
                     }
+                } else if (activeVideo != null && activeVideo.isYouTube) {
                     refreshActiveSubtitleText()
                     val now = System.currentTimeMillis()
-                    if (player.isPlaying && now - lastHistorySaveMs > 4_000L) {
+                    if (_uiState.value.isPlaying && now - lastHistorySaveMs > 4_000L) {
                         lastHistorySaveMs = now
                         saveCurrentProgressNow()
                     }
@@ -340,7 +468,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun playVideo(video: VideoItem, expandPlayer: Boolean = true, autoResumeMs: Long? = null) {
+    fun playVideo(
+        video: VideoItem,
+        expandPlayer: Boolean = true,
+        autoResumeMs: Long? = null,
+        preserveCastRemote: Boolean = false
+    ) {
+        val ytId = video.youtubeVideoId ?: extractYouTubeVideoId(video.url)
+        if (!video.isLocalFile && !ytId.isNullOrBlank()) {
+            playYouTubeTrailer(
+                video = video.copy(youtubeVideoId = ytId),
+                videoId = ytId,
+                expandPlayer = expandPlayer,
+                autoResumeMs = autoResumeMs,
+                preserveCastRemote = preserveCastRemote
+            )
+            return
+        }
+
+        // Switching to ExoPlayer: pause YouTube WebView if active
+        youtubeController.pause()
+
         val player = activeController ?: run {
             pendingPlayRequest = Triple(video, expandPlayer, autoResumeMs)
             _uiState.update {
@@ -349,7 +497,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     isPlayerExpanded = expandPlayer,
                     playbackError = null,
                     isBuffering = true,
-                    isScreenLocked = false
+                    isScreenLocked = false,
+                    isCastingRemote = preserveCastRemote || manualCastPreview || it.isCastingRemote
                 )
             }
             connectToService()
@@ -416,8 +565,121 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     playbackSpeed = normalSpeed
                 )
             }
-            // Ensure video is recorded in Watch History immediately
             repository.savePlaybackProgress(video, autoResumeMs ?: 0L, 0L)
+        }
+    }
+
+    private fun playYouTubeTrailer(
+        video: VideoItem,
+        videoId: String,
+        expandPlayer: Boolean,
+        autoResumeMs: Long?,
+        preserveCastRemote: Boolean = false
+    ) {
+        // Stop ExoPlayer so audio never overlaps
+        activeController?.pause()
+        activeController?.clearMediaItems()
+
+        viewModelScope.launch {
+            val saved = repository.getSavedPosition(video.url)
+            val promptPos = if (autoResumeMs != null) {
+                null
+            } else if (saved != null && saved.positionMs > 5_000L &&
+                (saved.durationMs <= 0L || saved.positionMs < saved.durationMs - 10_000L)
+            ) {
+                saved.positionMs
+            } else null
+
+            externalSubtitleCues = emptyList()
+            embeddedCueText = null
+            activeYouTubeStartMs = (autoResumeMs ?: 0L).coerceAtLeast(0L)
+            val normalSpeed = speedBeforeTemp2x
+
+            _uiState.update {
+                it.copy(
+                    currentVideo = video,
+                    isPlayerExpanded = expandPlayer,
+                    isPlaying = true,
+                    isBuffering = true,
+                    currentPositionMs = activeYouTubeStartMs,
+                    durationMs = 0L,
+                    playbackError = null,
+                    resumePromptPositionMs = promptPos,
+                    externalSubtitleName = null,
+                    externalSubtitleCount = 0,
+                    activeSubtitleText = null,
+                    isScreenLocked = false,
+                    isTemp2xActive = false,
+                    playbackSpeed = normalSpeed,
+                    isCastingRemote = preserveCastRemote || manualCastPreview,
+                    embeddedAudioTracks = emptyList(),
+                    embeddedTextTracks = emptyList()
+                )
+            }
+            youtubeController.loadVideo(videoId, activeYouTubeStartMs)
+            youtubeController.setPlaybackSpeed(normalSpeed)
+            repository.savePlaybackProgress(video, activeYouTubeStartMs, 0L)
+        }
+    }
+
+    fun getPendingYouTubeStartMs(): Long = activeYouTubeStartMs
+
+    fun onYouTubeReady() {
+        val current = _uiState.value.currentVideo ?: return
+        if (current.isYouTube) {
+            youtubeController.setPlaybackSpeed(_uiState.value.playbackSpeed)
+            youtubeController.setVolumeFraction(_uiState.value.volumeLevel)
+        }
+    }
+
+    fun onYouTubeStateChanged(isPlaying: Boolean, isBuffering: Boolean, isEnded: Boolean) {
+        if (_uiState.value.currentVideo?.isYouTube != true) return
+        _uiState.update {
+            it.copy(
+                isPlaying = isPlaying,
+                isBuffering = isBuffering,
+                playbackError = if (isPlaying) null else it.playbackError
+            )
+        }
+        if (!isPlaying) saveCurrentProgressNow()
+        if (isEnded) handleVideoEnded()
+    }
+
+    fun onYouTubeProgress(positionMs: Long, durationMs: Long) {
+        if (_uiState.value.currentVideo?.isYouTube != true) return
+        _uiState.update {
+            it.copy(
+                currentPositionMs = positionMs,
+                durationMs = if (durationMs > 0L) durationMs else it.durationMs
+            )
+        }
+    }
+
+    fun onYouTubeError(message: String) {
+        if (_uiState.value.currentVideo?.isYouTube != true) return
+        _uiState.update {
+            it.copy(
+                isBuffering = false,
+                isPlaying = false,
+                playbackError = message
+            )
+        }
+    }
+
+    fun playFirstAvailableOrFallback(): VideoItem {
+        return _trailerFeed.value.trailers.firstOrNull()
+            ?: queue.value.firstOrNull()
+            ?: DirectStreamPresets.items.first()
+    }
+
+    fun openTvRemotePreview() {
+        manualCastPreview = true
+        val current = _uiState.value.currentVideo
+        if (current != null) {
+            _uiState.update { it.copy(isCastingRemote = true, isPlayerExpanded = true) }
+        } else {
+            val fallback = playFirstAvailableOrFallback()
+            playVideo(fallback, expandPlayer = true, preserveCastRemote = true)
         }
     }
 
@@ -499,7 +761,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun acceptResumePrompt() {
         val pos = _uiState.value.resumePromptPositionMs ?: return
-        activeController?.seekTo(pos)
+        if (_uiState.value.currentVideo?.isYouTube == true) {
+            youtubeController.seekToMs(pos)
+        } else {
+            activeController?.seekTo(pos)
+        }
         _uiState.update { it.copy(resumePromptPositionMs = null, currentPositionMs = pos) }
     }
 
@@ -508,11 +774,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun togglePlayPause() {
+        if (_uiState.value.currentVideo?.isYouTube == true) {
+            val nextPlay = !_uiState.value.isPlaying
+            if (nextPlay) youtubeController.play() else youtubeController.pause()
+            _uiState.update { it.copy(isPlaying = nextPlay) }
+            return
+        }
         val player = activeController ?: return
         if (player.isPlaying) player.pause() else player.play()
     }
 
     fun seekBy(deltaMs: Long) {
+        if (_uiState.value.currentVideo?.isYouTube == true) {
+            val dur = _uiState.value.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+            val target = (_uiState.value.currentPositionMs + deltaMs).coerceIn(0L, dur)
+            youtubeController.seekToMs(target)
+            _uiState.update { it.copy(currentPositionMs = target) }
+            refreshActiveSubtitleText()
+            return
+        }
         val player = activeController ?: return
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: Long.MAX_VALUE
         val target = (player.currentPosition + deltaMs).coerceIn(0L, dur)
@@ -522,6 +802,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun seekTo(positionMs: Long) {
+        if (_uiState.value.currentVideo?.isYouTube == true) {
+            val target = positionMs.coerceAtLeast(0L)
+            youtubeController.seekToMs(target)
+            _uiState.update { it.copy(currentPositionMs = target) }
+            refreshActiveSubtitleText()
+            return
+        }
         val player = activeController ?: return
         val target = positionMs.coerceAtLeast(0L)
         player.seekTo(target)
@@ -531,21 +818,33 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPlaybackSpeed(speed: Float) {
         speedBeforeTemp2x = speed
-        activeController?.playbackParameters = PlaybackParameters(speed)
+        if (_uiState.value.currentVideo?.isYouTube == true) {
+            youtubeController.setPlaybackSpeed(speed)
+        } else {
+            activeController?.playbackParameters = PlaybackParameters(speed)
+        }
         _uiState.update { it.copy(playbackSpeed = speed, isTemp2xActive = false) }
     }
 
     fun startTemp2xSpeed() {
         if (_uiState.value.isTemp2xActive) return
         speedBeforeTemp2x = _uiState.value.playbackSpeed
-        activeController?.playbackParameters = PlaybackParameters(2.0f)
+        if (_uiState.value.currentVideo?.isYouTube == true) {
+            youtubeController.setPlaybackSpeed(2.0f)
+        } else {
+            activeController?.playbackParameters = PlaybackParameters(2.0f)
+        }
         _uiState.update { it.copy(isTemp2xActive = true, playbackSpeed = 2.0f) }
     }
 
     fun stopTemp2xSpeed() {
         if (!_uiState.value.isTemp2xActive) return
         val restore = speedBeforeTemp2x
-        activeController?.playbackParameters = PlaybackParameters(restore)
+        if (_uiState.value.currentVideo?.isYouTube == true) {
+            youtubeController.setPlaybackSpeed(restore)
+        } else {
+            activeController?.playbackParameters = PlaybackParameters(restore)
+        }
         _uiState.update { it.copy(isTemp2xActive = false, playbackSpeed = restore) }
     }
 
@@ -581,6 +880,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeMiniPlayer() {
         saveCurrentProgressNow()
+        manualCastPreview = false
+        youtubeController.pause()
         activeController?.stop()
         activeController?.clearMediaItems()
         _uiState.update {
@@ -588,6 +889,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 currentVideo = null,
                 isPlayerExpanded = false,
                 isPlaying = false,
+                isCastingRemote = false,
                 currentPositionMs = 0L,
                 durationMs = 0L
             )
@@ -595,6 +897,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleCastPreviewMode(active: Boolean) {
+        manualCastPreview = active
         _uiState.update { it.copy(isCastingRemote = active) }
     }
 
@@ -609,6 +912,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val targetIndex = (next * maxVol).roundToInt().coerceIn(0, maxVol)
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
+        if (_uiState.value.currentVideo?.isYouTube == true) {
+            youtubeController.setVolumeFraction(next)
+        }
         _uiState.update { it.copy(volumeLevel = next) }
     }
 
@@ -617,6 +923,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val targetIndex = (clamped * maxVol).roundToInt().coerceIn(0, maxVol)
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
+        if (_uiState.value.currentVideo?.isYouTube == true) {
+            youtubeController.setVolumeFraction(clamped)
+        }
         _uiState.update { it.copy(volumeLevel = clamped) }
     }
 
@@ -694,9 +1003,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update { it.copy(sleepRemainingSeconds = remaining) }
             }
             if (isActive && remaining <= 0) {
-                activeController?.pause()
+                if (_uiState.value.currentVideo?.isYouTube == true) {
+                    youtubeController.pause()
+                } else {
+                    activeController?.pause()
+                }
                 _uiState.update {
-                    it.copy(sleepTimerOption = SleepTimerOption.OFF, sleepRemainingSeconds = null)
+                    it.copy(
+                        sleepTimerOption = SleepTimerOption.OFF,
+                        sleepRemainingSeconds = null,
+                        isPlaying = false
+                    )
                 }
             }
         }
@@ -715,6 +1032,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cacheVideoOffline(video: VideoItem) {
+        if (video.isYouTube) return
         CacheHolder.cacheVideo(appContext, video)
     }
 
@@ -749,21 +1067,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun syncOnAppResume() {
-        syncPlayerSnapshot()
+        if (_uiState.value.currentVideo?.isYouTube != true) {
+            syncPlayerSnapshot()
+        }
         _uiState.update { it.copy(volumeLevel = readSystemVolumeFraction()) }
     }
 
     private fun handleVideoEnded() {
         saveCurrentProgressNow()
         if (_uiState.value.sleepTimerOption == SleepTimerOption.END_OF_VIDEO) {
+            youtubeController.pause()
             activeController?.pause()
             _uiState.update { it.copy(sleepTimerOption = SleepTimerOption.OFF, isPlaying = false) }
             return
         }
         when (repeatMode.value) {
             RepeatModeOption.REPEAT_ONE -> {
-                activeController?.seekTo(0L)
-                activeController?.play()
+                if (_uiState.value.currentVideo?.isYouTube == true) {
+                    youtubeController.seekToMs(0L)
+                    youtubeController.play()
+                } else {
+                    activeController?.seekTo(0L)
+                    activeController?.play()
+                }
             }
             RepeatModeOption.REPEAT_ALL, RepeatModeOption.OFF -> {
                 if (autoPlayNext.value) {
@@ -782,10 +1108,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun syncPlayerSnapshot() {
         val player = activeController ?: return
+        if (_uiState.value.currentVideo?.isYouTube == true) return
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
         val pos = player.currentPosition.coerceAtLeast(0L)
-        val remote = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
-        val routeName = if (remote) resolveActiveCastDeviceName() else null
+        val isRealRemote = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
+        val remote = isRealRemote || manualCastPreview
+        val routeName = if (isRealRemote) resolveActiveCastDeviceName() else null
         _uiState.update {
             it.copy(
                 isPlaying = player.isPlaying,
@@ -831,9 +1159,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun saveCurrentProgressNow() {
         val video = _uiState.value.currentVideo ?: return
-        val player = activeController ?: return
-        val pos = player.currentPosition.coerceAtLeast(0L)
-        val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: _uiState.value.durationMs
+        val pos: Long
+        val dur: Long
+        if (video.isYouTube) {
+            pos = _uiState.value.currentPositionMs.coerceAtLeast(0L)
+            dur = _uiState.value.durationMs.coerceAtLeast(0L)
+        } else {
+            val player = activeController ?: return
+            pos = player.currentPosition.coerceAtLeast(0L)
+            dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: _uiState.value.durationMs
+        }
         viewModelScope.launch {
             repository.savePlaybackProgress(video, pos, dur)
         }
@@ -858,6 +1193,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         saveCurrentProgressNow()
         positionTickerJob?.cancel()
         sleepTimerJob?.cancel()
+        trailerFetchJob?.cancel()
         activeController?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()

@@ -5,6 +5,7 @@ import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -42,6 +43,7 @@ class MainActivity : ComponentActivity() {
             val player by playerViewModel.playerFlow.collectAsStateWithLifecycle()
             val deviceInfo by playerViewModel.deviceInfoFlow.collectAsStateWithLifecycle()
             val uiState by playerViewModel.uiState.collectAsStateWithLifecycle()
+            val trailerFeed by playerViewModel.trailerFeed.collectAsStateWithLifecycle()
             val subtitleStyle by playerViewModel.subtitleStyle.collectAsStateWithLifecycle()
             val queue by playerViewModel.queue.collectAsStateWithLifecycle()
             val watchHistory by playerViewModel.watchHistory.collectAsStateWithLifecycle()
@@ -123,8 +125,11 @@ class MainActivity : ComponentActivity() {
             YourViewTheme(themeMode = themeMode) {
                 MainAppScaffold(
                     player = player,
+                    youtubeController = playerViewModel.youtubeController,
+                    youtubeStartMs = playerViewModel.getPendingYouTubeStartMs(),
                     deviceInfo = deviceInfo,
                     uiState = uiState,
+                    trailerFeed = trailerFeed,
                     themeMode = themeMode,
                     subtitleStyle = subtitleStyle,
                     queue = queue,
@@ -133,6 +138,18 @@ class MainActivity : ComponentActivity() {
                     totalCacheBytes = totalCacheBytes,
                     autoPlayNext = autoPlayNext,
                     repeatMode = repeatMode,
+                    onSelectTrailerCategory = { playerViewModel.selectTrailerCategory(it) },
+                    onTrailerSearchQueryChange = { playerViewModel.updateTrailerSearchQuery(it) },
+                    onTrailerSearchSubmit = { playerViewModel.searchYouTubeTrailers() },
+                    onRefreshTrailers = { playerViewModel.refreshTrailers() },
+                    onOpenExternalUrl = { url ->
+                        runCatching {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }
+                    },
+                    onPlayFallbackVideo = {
+                        playerViewModel.openTvRemotePreview()
+                    },
                     onPlayVideo = { video, resumeMs ->
                         playerViewModel.playVideo(video, expandPlayer = true, autoResumeMs = resumeMs)
                     },
@@ -165,7 +182,6 @@ class MainActivity : ComponentActivity() {
                     onCycleRepeatMode = { playerViewModel.cycleRepeatMode() },
                     onDeleteHistoryItem = { playerViewModel.deleteHistoryItem(it) },
                     onClearHistory = { playerViewModel.clearWatchHistory() },
-                    onCacheOffline = { playerViewModel.cacheVideoOffline(it) },
                     onRemoveCache = { playerViewModel.removeOfflineCache(it) },
                     onClearAllCache = { playerViewModel.clearAllOfflineCache() },
                     onSelectThemeMode = { playerViewModel.setThemeMode(it) },
@@ -193,7 +209,17 @@ class MainActivity : ComponentActivity() {
                     onPlayPrev = { playerViewModel.playPreviousInQueue() },
                     onRetry = { playerViewModel.retryCurrentVideo() },
                     onAcceptResume = { playerViewModel.acceptResumePrompt() },
-                    onDismissResume = { playerViewModel.dismissResumePrompt() }
+                    onDismissResume = { playerViewModel.dismissResumePrompt() },
+                    onYouTubeReady = { playerViewModel.onYouTubeReady() },
+                    onYouTubeStateChanged = { isPlaying, isBuffering, isEnded ->
+                        playerViewModel.onYouTubeStateChanged(isPlaying, isBuffering, isEnded)
+                    },
+                    onYouTubeProgress = { pos, dur ->
+                        playerViewModel.onYouTubeProgress(pos, dur)
+                    },
+                    onYouTubeError = { msg ->
+                        playerViewModel.onYouTubeError(msg)
+                    }
                 )
             }
         }

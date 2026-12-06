@@ -21,29 +21,36 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LocalMovies
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,48 +58,60 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.example.cache.DownloadSnapshot
 import com.example.data.local.WatchHistoryEntity
-import com.example.data.model.SampleStreams
+import com.example.data.model.TrailerCategory
 import com.example.data.model.VideoItem
+import com.example.ui.player.TrailerFeedState
 import com.example.ui.player.formatDurationMs
 
 @Composable
 fun LibraryScreen(
+    trailerFeed: TrailerFeedState,
     watchHistory: List<WatchHistoryEntity>,
-    downloads: Map<String, DownloadSnapshot>,
     currentPlayingUrl: String?,
+    onSelectCategory: (TrailerCategory) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onSearchSubmit: () -> Unit,
+    onRefreshTrailers: () -> Unit,
     onPlayVideo: (VideoItem, Long?) -> Unit,
     onAddToQueue: (VideoItem) -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
     onOpenUrlDialog: () -> Unit,
     onPickLocalVideo: () -> Unit,
     onOpenTvGuide: () -> Unit,
-    onCacheOffline: (VideoItem) -> Unit,
-    onRemoveCache: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val focusManager = LocalFocusManager.current
+    val trailers = trailerFeed.trailers
+    val spotlightTrailer = if (!trailerFeed.isSearchMode) trailers.firstOrNull() else null
+    val listTrailers = if (spotlightTrailer != null) trailers.drop(1) else trailers
+
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("library_lazy_column"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Hero Quick-Action Card
+        // Quick-Action Source Strip (URL / Local File / Smart TV Guide)
         item {
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 3.dp,
+                tonalElevation = 2.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(
                         1.dp,
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                        RoundedCornerShape(22.dp)
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                        RoundedCornerShape(20.dp)
                     )
             ) {
                 Column(
@@ -100,23 +119,14 @@ fun LibraryScreen(
                         .background(
                             Brush.linearGradient(
                                 colors = listOf(
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
                                     MaterialTheme.colorScheme.surface
                                 )
                             )
                         )
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Stream, Cast & Watch Offline",
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-                    Text(
-                        text = "Gesture controls, external .srt/.vtt sync, Picture-in-Picture, and one-tap Smart TV casting.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -180,7 +190,7 @@ fun LibraryScreen(
                                             isLocalFile = entry.isLocalFile,
                                             mimeType = entry.mimeType,
                                             artworkUrl = entry.artworkUrl,
-                                            category = if (entry.isLocalFile) "Local File" else "Recent Stream"
+                                            category = if (entry.isLocalFile) "Local File" else "Recent Trailer"
                                         ),
                                         entry.positionMs
                                     )
@@ -192,36 +202,362 @@ fun LibraryScreen(
             }
         }
 
-        // Sample Streams Section Header
+        // YouTube Movie Trailers Header, Live Search & Category Chips
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Featured Test Streams",
-                    style = MaterialTheme.typography.titleLarge
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalMovies,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = if (trailerFeed.isSearchMode) "Trailer Search" else "YouTube Movie Trailers",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    }
+                    IconButton(
+                        onClick = onRefreshTrailers,
+                        modifier = Modifier.testTag("refresh_trailers_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh trailers"
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = trailerFeed.searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    placeholder = { Text("Search movie trailers on YouTube...") },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, contentDescription = null)
+                    },
+                    trailingIcon = {
+                        if (trailerFeed.searchQuery.isNotBlank()) {
+                            IconButton(
+                                onClick = {
+                                    onSearchQueryChange("")
+                                    focusManager.clearFocus()
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            focusManager.clearFocus()
+                            onSearchSubmit()
+                        }
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("trailer_search_input")
                 )
-                Text(
-                    text = "MP4 & HLS",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(TrailerCategory.entries, key = { it.name }) { category ->
+                        val isSelected = !trailerFeed.isSearchMode && trailerFeed.selectedCategory == category
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                focusManager.clearFocus()
+                                onSelectCategory(category)
+                            },
+                            label = { Text(category.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.testTag("category_chip_${category.name}")
+                        )
+                    }
+                }
+
+                if (trailerFeed.isLoading && trailers.isNotEmpty()) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                    )
+                }
             }
         }
 
-        items(SampleStreams.items, key = { it.id }) { video ->
-            val download = downloads[video.url]
-            StreamVideoCard(
-                video = video,
-                download = download,
-                isCurrentlyPlaying = currentPlayingUrl == video.url,
-                onPlay = { onPlayVideo(video, null) },
-                onAddToQueue = { onAddToQueue(video) },
-                onCacheOffline = { onCacheOffline(video) },
-                onRemoveCache = { onRemoveCache(video.url) }
+        // Loading / Error / Empty / Trailer Results
+        when {
+            trailerFeed.isLoading && trailers.isEmpty() -> {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator()
+                            Text(
+                                text = "Fetching latest YouTube movie trailers...",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Pulling HD previews and durations directly from YouTube.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            trailerFeed.errorMessage != null && trailers.isEmpty() -> {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = trailerFeed.errorMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Button(onClick = onRefreshTrailers) {
+                                Text("Try Again")
+                            }
+                        }
+                    }
+                }
+            }
+
+            trailers.isEmpty() -> {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("No matching trailers found", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Try another movie title or switch back to Trending.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(onClick = { onSelectCategory(TrailerCategory.TRENDING) }) {
+                                Text("Browse Trending Trailers")
+                            }
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                if (spotlightTrailer != null) {
+                    item(key = "spotlight_${spotlightTrailer.id}") {
+                        SpotlightTrailerCard(
+                            video = spotlightTrailer,
+                            isCurrentlyPlaying = currentPlayingUrl == spotlightTrailer.url,
+                            onPlay = { onPlayVideo(spotlightTrailer, null) },
+                            onAddToQueue = { onAddToQueue(spotlightTrailer) },
+                            onOpenExternal = { onOpenExternalUrl(spotlightTrailer.url) }
+                        )
+                    }
+                }
+
+                items(listTrailers, key = { it.id }) { video ->
+                    TrailerVideoCard(
+                        video = video,
+                        isCurrentlyPlaying = currentPlayingUrl == video.url,
+                        onPlay = { onPlayVideo(video, null) },
+                        onAddToQueue = { onAddToQueue(video) },
+                        onOpenExternal = { onOpenExternalUrl(video.url) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotlightTrailerCard(
+    video: VideoItem,
+    isCurrentlyPlaying: Boolean,
+    onPlay: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onOpenExternal: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = if (isCurrentlyPlaying) 2.dp else 1.dp,
+                color = if (isCurrentlyPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(22.dp)
             )
+            .clickable(onClick = onPlay)
+            .testTag("trailer_spotlight_${video.id}")
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(Color(0xFF0D111A))
+            ) {
+                if (video.artworkUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = video.artworkUrl,
+                        contentDescription = video.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.25f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.85f)
+                                )
+                            )
+                        )
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        text = video.channelName.ifBlank { video.category },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+
+                if (video.durationLabel.isNotBlank()) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.78f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = video.durationLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = video.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val meta = listOf(video.viewCountLabel, video.publishedLabel)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
+                    if (meta.isNotBlank()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.82f)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onPlay,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Watch Trailer")
+                    }
+                    OutlinedButton(
+                        onClick = onAddToQueue,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("queue_add_${video.id}")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Up Next")
+                    }
+                }
+
+                IconButton(onClick = onOpenExternal) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = "Open in YouTube"
+                    )
+                }
+            }
         }
     }
 }
@@ -296,7 +632,9 @@ private fun ContinueWatchingCard(
             }
             LinearProgressIndicator(
                 progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(3.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp),
                 color = MaterialTheme.colorScheme.primary
             )
             Text(
@@ -311,14 +649,12 @@ private fun ContinueWatchingCard(
 }
 
 @Composable
-private fun StreamVideoCard(
+private fun TrailerVideoCard(
     video: VideoItem,
-    download: DownloadSnapshot?,
     isCurrentlyPlaying: Boolean,
     onPlay: () -> Unit,
     onAddToQueue: () -> Unit,
-    onCacheOffline: () -> Unit,
-    onRemoveCache: () -> Unit
+    onOpenExternal: () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -331,7 +667,7 @@ private fun StreamVideoCard(
                 shape = RoundedCornerShape(18.dp)
             )
             .clickable(onClick = onPlay)
-            .testTag("stream_card_${video.id}")
+            .testTag("trailer_card_${video.id}")
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -341,15 +677,12 @@ private fun StreamVideoCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(126.dp)
+                        .width(134.dp)
                         .aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(
                             Brush.linearGradient(
-                                colors = listOf(
-                                    Color(0xFF1B2338),
-                                    Color(0xFF0D111A)
-                                )
+                                colors = listOf(Color(0xFF1B2338), Color(0xFF0D111A))
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -396,42 +729,34 @@ private fun StreamVideoCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(6.dp)
                     ) {
-                        Surface(
-                            color = if (video.isHls) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = video.category,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (video.isHls) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        if (download?.isCompleted == true) {
-                            Icon(
-                                Icons.Rounded.CloudDone,
-                                contentDescription = "Cached offline",
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        Text(
+                            text = video.channelName.ifBlank { video.category },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
                     }
                     Text(
                         text = video.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val metaLine = listOf(video.viewCountLabel, video.publishedLabel)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
                     Text(
-                        text = video.description,
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = metaLine.ifBlank { video.description },
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -454,54 +779,20 @@ private fun StreamVideoCard(
                         Text("Up Next")
                     }
 
-                    when {
-                        download?.isCompleted == true -> {
-                            FilledTonalButton(
-                                onClick = onRemoveCache,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer
-                                )
-                            ) {
-                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Cached")
-                                Spacer(Modifier.width(4.dp))
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove cache", modifier = Modifier.size(15.dp))
-                            }
-                        }
-                        download?.isDownloading == true -> {
-                            FilledTonalButton(
-                                onClick = onRemoveCache,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    progress = { (download.percentDownloaded / 100f).coerceIn(0f, 1f) },
-                                    modifier = Modifier.size(15.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("${download.percentDownloaded.toInt()}%")
-                            }
-                        }
-                        else -> {
-                            OutlinedButton(
-                                onClick = onCacheOffline,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("cache_offline_${video.id}")
-                            ) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Offline")
-                            }
-                        }
+                    OutlinedButton(
+                        onClick = onOpenExternal,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("YouTube")
                     }
                 }
 
                 IconButton(onClick = onPlay) {
                     Icon(
                         Icons.Rounded.PlayArrow,
-                        contentDescription = "Play",
+                        contentDescription = "Play trailer",
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }

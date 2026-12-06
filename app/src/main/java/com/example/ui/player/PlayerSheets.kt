@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.DirectStreamPresets
 import com.example.data.model.SleepTimerOption
 import com.example.data.model.SubtitleStyleConfig
 import kotlin.math.roundToInt
@@ -460,8 +461,8 @@ fun HowToConnectTvDialog(
                 )
                 GuideRow(
                     icon = Icons.Rounded.Link,
-                    title = "3. Lock-Screen & Background Continuity",
-                    body = "Online MP4/HLS URLs keep streaming directly on your TV even when your phone locks. Local files continue via the background MediaSession."
+                    title = "3. Lock-Screen & Smart TV Continuity",
+                    body = "Direct MP4/HLS streams play natively on your TV when your phone locks. Local videos continue via background MediaSession, and YouTube trailers can also launch directly in YouTube on TV."
                 )
             }
         },
@@ -505,6 +506,7 @@ private fun GuideRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OpenStreamUrlDialog(
     onPlayUrl: (url: String, title: String) -> Unit,
@@ -515,18 +517,21 @@ fun OpenStreamUrlDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Open Stream URL") },
+        title = { Text("Open Stream or YouTube URL") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text(
-                    "Enter an MP4, MKV, WebM, or HLS (.m3u8) stream link.",
+                    "Paste any YouTube trailer link, MP4, MKV, WebM, or HLS (.m3u8) stream URL.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
-                    label = { Text("Video URL (https://...)") },
+                    label = { Text("Video or YouTube URL (https://...)") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -541,6 +546,26 @@ fun OpenStreamUrlDialog(
                         .fillMaxWidth()
                         .testTag("stream_title_input")
                 )
+                Text(
+                    "Direct Test Streams (MP4 / HLS)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    DirectStreamPresets.items.forEach { preset ->
+                        FilterChip(
+                            selected = url == preset.url,
+                            onClick = {
+                                url = preset.url
+                                title = preset.title
+                            },
+                            label = { Text(preset.title) }
+                        )
+                    }
+                }
             }
         },
         confirmButton = {

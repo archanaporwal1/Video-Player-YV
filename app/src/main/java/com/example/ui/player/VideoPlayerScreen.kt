@@ -3,7 +3,9 @@ package com.example.ui.player
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -12,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +45,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
@@ -69,6 +73,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -85,6 +90,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -132,6 +138,8 @@ enum class GestureFeedbackType {
 @Composable
 fun VideoPlayerScreen(
     player: Player?,
+    youtubeController: YouTubePlayerController,
+    youtubeStartMs: Long,
     uiState: PlayerUiState,
     subtitleStyle: SubtitleStyleConfig,
     onCollapse: () -> Unit,
@@ -157,6 +165,10 @@ fun VideoPlayerScreen(
     onAcceptResume: () -> Unit,
     onDismissResume: () -> Unit,
     onToggleSubtitlesEnabled: () -> Unit,
+    onYouTubeReady: () -> Unit,
+    onYouTubeStateChanged: (Boolean, Boolean, Boolean) -> Unit,
+    onYouTubeProgress: (Long, Long) -> Unit,
+    onYouTubeError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -170,6 +182,8 @@ fun VideoPlayerScreen(
     var videoBounds by remember { mutableStateOf<IntRect?>(null) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableFloatStateOf(0f) }
+    var horizontalSeekTargetMs by remember { mutableStateOf<Long?>(null) }
+    var horizontalSeekDeltaMs by remember { mutableLongStateOf(0L) }
 
     BackHandler(enabled = !uiState.isInPipMode) {
         when {
@@ -294,11 +308,27 @@ fun VideoPlayerScreen(
                     Modifier.fillMaxSize()
                 }
 
-                ContentFrame(
-                    player = player,
-                    modifier = videoModifier,
-                    contentScale = contentScale
-                )
+                val activeVideo = uiState.currentVideo
+                val ytId = activeVideo?.youtubeVideoId
+                if (activeVideo?.isYouTube == true && !ytId.isNullOrBlank()) {
+                    YouTubePlayerView(
+                        videoId = ytId,
+                        startPositionMs = youtubeStartMs,
+                        aspectRatioMode = uiState.aspectRatioMode,
+                        controller = youtubeController,
+                        onReady = onYouTubeReady,
+                        onStateChanged = onYouTubeStateChanged,
+                        onProgress = onYouTubeProgress,
+                        onError = { _, msg -> onYouTubeError(msg) },
+                        modifier = videoModifier
+                    )
+                } else {
+                    ContentFrame(
+                        player = player,
+                        modifier = videoModifier,
+                        contentScale = contentScale
+                    )
+                }
 
                 // Simulated brightness filter overlay (only dims below 1.0f)
                 val dimAlpha = ((1f - uiState.brightnessLevel) * 0.76f).coerceIn(0f, 0.76f)
@@ -312,14 +342,17 @@ fun VideoPlayerScreen(
 
                 // Keep gesture callbacks fresh across recompositions inside pointerInput(Unit)
                 val currentOnSeekBy by rememberUpdatedState(onSeekBy)
+                val currentOnSeekTo by rememberUpdatedState(onSeekTo)
                 val currentOnStartTemp2x by rememberUpdatedState(onStartTemp2x)
                 val currentOnStopTemp2x by rememberUpdatedState(onStopTemp2x)
                 val currentOnAdjustBrightness by rememberUpdatedState(onAdjustBrightness)
                 val currentOnAdjustVolume by rememberUpdatedState(onAdjustVolume)
                 val currentIsTemp2x by rememberUpdatedState(uiState.isTemp2xActive)
+                val currentPositionMsState by rememberUpdatedState(uiState.currentPositionMs)
+                val currentDurationMsState by rememberUpdatedState(uiState.durationMs)
 
-                // Touch Gesture Layer (disabled in PiP and when Touch Lock is active)
-                if (!uiState.isInPipMode && !uiState.isScreenLocked) {
+                // Touch Gesture Layer (disabled in PiP, when Touch Lock is active, or while error dialog is visible)
+                if (!uiState.isInPipMode && !uiState.isScreenLocked && uiState.playbackError == null) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -367,6 +400,41 @@ fun VideoPlayerScreen(
                                             activeFeedback = GestureFeedbackType.VOLUME
                                         }
                                         feedbackNonce++
+                                    }
+                                )
+                            }
+                            .pointerInput(Unit) {
+                                var dragOriginMs = 0L
+                                var accumulatedPx = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        dragOriginMs = currentPositionMsState
+                                        accumulatedPx = 0f
+                                    },
+                                    onHorizontalDrag = { _, dragAmount ->
+                                        if (currentIsTemp2x) return@detectHorizontalDragGestures
+                                        accumulatedPx += dragAmount
+                                        val widthPx = size.width.toFloat().coerceAtLeast(300f)
+                                        val spanMs = if (currentDurationMsState > 0L) {
+                                            currentDurationMsState.coerceAtMost(120_000L)
+                                        } else {
+                                            90_000L
+                                        }
+                                        val rawDelta = ((accumulatedPx / widthPx) * spanMs).toLong()
+                                        val maxPos = if (currentDurationMsState > 0L) currentDurationMsState else Long.MAX_VALUE
+                                        val target = (dragOriginMs + rawDelta).coerceIn(0L, maxPos)
+                                        horizontalSeekTargetMs = target
+                                        horizontalSeekDeltaMs = target - dragOriginMs
+                                        interactionNonce++
+                                    },
+                                    onDragEnd = {
+                                        horizontalSeekTargetMs?.let { currentOnSeekTo(it) }
+                                        horizontalSeekTargetMs = null
+                                        horizontalSeekDeltaMs = 0L
+                                    },
+                                    onDragCancel = {
+                                        horizontalSeekTargetMs = null
+                                        horizontalSeekDeltaMs = 0L
                                     }
                                 )
                             }
@@ -435,8 +503,30 @@ fun VideoPlayerScreen(
                         volume = uiState.volumeLevel
                     )
 
+                    // Live horizontal swipe-seek pill
+                    val scrubTarget = horizontalSeekTargetMs
+                    if (scrubTarget != null) {
+                        val deltaSec = (horizontalSeekDeltaMs / 1000L).toInt()
+                        val deltaSign = if (deltaSec >= 0) "+" else ""
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.78f),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .border(1.dp, GoldPrimary.copy(alpha = 0.6f), RoundedCornerShape(50))
+                        ) {
+                            Text(
+                                text = "${formatDurationMs(scrubTarget)}  (${deltaSign}${deltaSec}s)",
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+
                     // Buffering Spinner
-                    if (uiState.isBuffering) {
+                    if (uiState.isBuffering && uiState.playbackError == null) {
                         CircularProgressIndicator(
                             color = GoldPrimary,
                             modifier = Modifier
@@ -471,6 +561,25 @@ fun VideoPlayerScreen(
                                     }
                                     OutlinedButton(onClick = onPlayNext) {
                                         Text("Next Video")
+                                    }
+                                }
+                                if (uiState.currentVideo?.isYouTube == true) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(uiState.currentVideo.url))
+                                                )
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Open in YouTube")
                                     }
                                 }
                             }

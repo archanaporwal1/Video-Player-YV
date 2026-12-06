@@ -1,8 +1,10 @@
 package com.example
 
 import com.example.data.model.AspectRatioMode
+import com.example.data.model.DirectStreamPresets
 import com.example.data.model.RepeatModeOption
-import com.example.data.model.SampleStreams
+import com.example.data.model.TrailerCategory
+import com.example.data.model.extractYouTubeVideoId
 import com.example.media.SubtitleParser
 import com.example.ui.player.formatDurationMs
 import com.example.ui.screens.formatBytes
@@ -45,15 +47,17 @@ class YourViewPlayerTest {
     }
 
     @Test
-    fun sampleStreamsAreValidAndFreeOfBlockedLegacyUrls() {
-        assertTrue(SampleStreams.items.isNotEmpty())
-        SampleStreams.items.forEach { item ->
+    fun directStreamPresetsAndTrailerCategoriesAreValid() {
+        assertTrue(DirectStreamPresets.items.isNotEmpty())
+        DirectStreamPresets.items.forEach { item ->
             assertTrue(item.title.isNotBlank())
             assertTrue(item.url.startsWith("https://"))
             assertFalse(item.url.contains("commondatastorage.googleapis.com/gtv-videos-bucket/sample"))
         }
-        assertTrue(SampleStreams.items.any { it.isHls })
-        assertTrue(SampleStreams.items.any { !it.isHls })
+        assertTrue(DirectStreamPresets.items.any { it.isHls })
+        assertTrue(DirectStreamPresets.items.any { !it.isHls })
+        assertTrue(TrailerCategory.entries.size >= 6)
+        assertEquals("abc123XYZ00", extractYouTubeVideoId("https://www.youtube.com/watch?v=abc123XYZ00"))
     }
 
     @Test

@@ -10,11 +10,45 @@ data class VideoItem(
     val mimeType: String? = null,
     val durationLabel: String = "",
     val artworkUrl: String = "",
-    val category: String = "Stream",
+    val category: String = "Trailer",
     val subtitleLabel: String = "",
     val isHls: Boolean = url.contains(".m3u8", ignoreCase = true),
-    val description: String = ""
-)
+    val description: String = "",
+    val channelName: String = "",
+    val viewCountLabel: String = "",
+    val publishedLabel: String = "",
+    val youtubeVideoId: String? = extractYouTubeVideoId(url)
+) {
+    val isYouTube: Boolean
+        get() = !isLocalFile && !youtubeVideoId.isNullOrBlank()
+}
+
+enum class TrailerCategory(val label: String, val searchQuery: String, val channelId: String?) {
+    TRENDING("Trending", "official movie trailer 2026", "UCi8e0iOVk1fEOogdfu4YgfA"),
+    ACTION("Action & Sci-Fi", "new action sci fi movie official trailer", "UC3gNmTGu-TTbFPpfSs5kNkg"),
+    COMEDY("Comedy & Family", "new comedy animated movie official trailer", null),
+    THRILLER("Thriller & Horror", "new thriller horror movie official trailer", null),
+    WARNER_BROS("Warner Bros.", "Warner Bros Pictures official movie trailer", "UCjmJDM5pRKbUlVIzDYYWb6g"),
+    UNIVERSAL("Universal", "Universal Pictures official movie trailer", "UCq0OueAsdxH6b8nyAspwViw"),
+    MARVEL("Marvel", "Marvel Studios official trailer", "UCvC4D8onUfXzvjTOM-dBfEA"),
+    NETFLIX("Netflix Films", "Netflix official movie trailer", "UCWOA1ZGywLbqmigxE4Qlvuw")
+}
+
+fun extractYouTubeVideoId(input: String): String? {
+    val trimmed = input.trim()
+    if (trimmed.isBlank()) return null
+    val patterns = listOf(
+        Regex("(?:youtube\\.com/watch\\?(?:.*&)?v=)([A-Za-z0-9_-]{11})"),
+        Regex("(?:youtu\\.be/)([A-Za-z0-9_-]{11})"),
+        Regex("(?:youtube\\.com/embed/)([A-Za-z0-9_-]{11})"),
+        Regex("(?:youtube\\.com/shorts/)([A-Za-z0-9_-]{11})")
+    )
+    for (regex in patterns) {
+        val match = regex.find(trimmed)
+        if (match != null) return match.groupValues[1]
+    }
+    return null
+}
 
 enum class AspectRatioMode(val label: String) {
     FIT("Fit"),
@@ -67,73 +101,42 @@ data class SubtitleCue(
     val text: String
 )
 
-object SampleStreams {
+/**
+ * Direct MP4/HLS stream presets exposed only inside the "Open Stream URL" dialog
+ * for users testing direct ExoPlayer / Chromecast streams.
+ */
+object DirectStreamPresets {
     val items: List<VideoItem> = listOf(
         VideoItem(
-            id = "sintel_hd_mp4",
-            title = "Sintel (720p HD)",
-            url = "https://download.blender.org/durian/trailer/sintel_trailer-720p.mp4",
-            mimeType = MimeTypes.VIDEO_MP4,
-            durationLabel = "00:52",
-            artworkUrl = "",
-            category = "MP4 • 720p",
-            isHls = false,
-            description = "Blender Durian Open Movie Project fantasy short in crisp 720p MP4."
-        ),
-        VideoItem(
             id = "mux_hls",
-            title = "Mux Adaptive Stream",
+            title = "Mux Adaptive HLS",
             url = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
             mimeType = MimeTypes.APPLICATION_M3U8,
             durationLabel = "10:34",
-            artworkUrl = "",
             category = "HLS • .m3u8",
             isHls = true,
             description = "Adaptive bitrate HLS multi-rendition stream for Smart TV & mobile."
         ),
         VideoItem(
-            id = "bbb_mp4",
-            title = "Big Buck Bunny",
-            url = "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4",
-            mimeType = MimeTypes.VIDEO_MP4,
-            durationLabel = "09:56",
-            artworkUrl = "https://peach.blender.org/wp-content/uploads/title_anouncement.jpg",
-            category = "MP4 • Classic",
-            isHls = false,
-            description = "Blender Open Movie classic animated feature for local & Cast playback."
-        ),
-        VideoItem(
             id = "angel_one_hls",
-            title = "Angel One (Multi-Track HLS)",
+            title = "Angel One (Multi-Audio HLS)",
             url = "https://storage.googleapis.com/shaka-demo-assets/angel-one-hls/hls.m3u8",
             mimeType = MimeTypes.APPLICATION_M3U8,
             durationLabel = "01:00",
-            artworkUrl = "",
             category = "HLS • Captions",
             isHls = true,
-            description = "Multi-language audio and WebVTT subtitle HLS test stream."
+            description = "Multi-language audio and WebVTT subtitle HLS stream."
         ),
         VideoItem(
-            id = "bipbop_hls",
-            title = "BipBop Master HLS",
-            url = "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8",
-            mimeType = MimeTypes.APPLICATION_M3U8,
-            durationLabel = "10:00",
-            artworkUrl = "",
-            category = "HLS • fMP4",
-            isHls = true,
-            description = "Apple fMP4 HLS stream with multiple audio & caption tracks."
-        ),
-        VideoItem(
-            id = "bunny_w3c_mp4",
-            title = "Bunny Trailer (W3C MP4)",
-            url = "https://media.w3.org/2010/05/bunny/trailer.mp4",
+            id = "sintel_hd_mp4",
+            title = "Sintel Trailer (720p MP4)",
+            url = "https://download.blender.org/durian/trailer/sintel_trailer-720p.mp4",
             mimeType = MimeTypes.VIDEO_MP4,
-            durationLabel = "00:33",
-            artworkUrl = "",
-            category = "MP4 • Fast",
+            durationLabel = "00:52",
+            category = "MP4 • 720p",
             isHls = false,
-            description = "Fast-loading open W3C reference MP4 trailer for instant gesture testing."
+            description = "720p MP4 stream for offline SimpleCache & Chromecast verification."
         )
     )
 }
+

@@ -31,6 +31,7 @@ DEFAULT_DEBUG_KEYSTORE = "debug.keystore"
 DEFAULT_DEBUG_ALIAS = "androiddebugkey"
 DEFAULT_RELEASE_ALIAS = "upload"
 DEFAULT_DEBUG_PASS = "android"
+EXPECTED_CERT_SHA256 = "F6:83:1B:63:7B:0D:10:A3:65:2D:7C:FC:A1:C2:72:23:88:B7:6C:6D:31:F3:2B:9E:81:39:40:D7:5E:1B:52:45"
 GRADLE_APP_FILE = Path("app/build.gradle.kts")
 
 
@@ -191,6 +192,12 @@ def cmd_inject_ci(args: argparse.Namespace) -> int:
     if debug_fp.get("sha256") != release_fp.get("sha256"):
         raise RuntimeError(
             "Certificate SHA-256 mismatch after alias bridge! Aborting."
+        )
+    if release_fp.get("sha256", "").upper() != EXPECTED_CERT_SHA256:
+        raise RuntimeError(
+            f"Signing certificate SHA-256 ({release_fp.get('sha256')}) does not match "
+            f"canonical project certificate ({EXPECTED_CERT_SHA256}). Refusing to build "
+            "to prevent APK signature update conflicts."
         )
 
     # 3. Increment versionCode & versionName from GitHub run number

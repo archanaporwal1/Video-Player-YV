@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Video Player-YV</string>
+    <string name="download_channel_name">Offline Video Cache</string>
+    <string name="download_channel_description">Downloads videos for offline playback</string>
+</resources>

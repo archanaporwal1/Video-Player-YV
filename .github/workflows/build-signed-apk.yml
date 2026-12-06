@@ -1,0 +1,118 @@
+name: Build Signed APK (Video Player-YV)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version_name_prefix:
+        description: "Version name major.minor prefix (auto-appends .<run_number>)"
+        required: false
+        default: "1.0"
+        type: string
+      create_release:
+        description: "Publish a GitHub Release with the signed APK"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-signed-apk:
+    name: Build & Sign Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare .env fallback for Secrets plugin
+        run: |
+          if [ ! -f .env ] && [ -f .env.example ]; then
+            cp .env.example .env
+          fi
+
+      - name: Inject Base64 Keystore & Auto-Increment Version
+        id: injector
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          python3 scripts/keystore_injector.py \
+            --inject-ci \
+            --version-offset 100 \
+            --version-prefix "${{ inputs.version_name_prefix || '1.0' }}"
+
+      - name: Build Signed Release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Verify APK Signature & Package Release Asset
+        id: package
+        run: |
+          APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_SOURCE" ]; then
+            echo "Signed release APK not found at $APK_SOURCE"
+            exit 1
+          fi
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          echo "Using apksigner: $APKSIGNER"
+          "$APKSIGNER" verify --print-certs "$APK_SOURCE"
+
+          mkdir -p dist
+          APK_NAME="VideoPlayer-YV-v${APP_VERSION_NAME}-vc${APP_VERSION_CODE}-signed.apk"
+          cp "$APK_SOURCE" "dist/${APK_NAME}"
+          (cd dist && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
+
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_path=dist/${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=dist/${APK_NAME}.sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Signed APK Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VideoPlayer-YV-v${{ env.APP_VERSION_NAME }}-vc${{ env.APP_VERSION_CODE }}
+          path: dist/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ github.event_name == 'push' || inputs.create_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION_NAME }}-b${{ env.APP_VERSION_CODE }}
+          name: Video Player-YV v${{ env.APP_VERSION_NAME }} (Build ${{ env.APP_VERSION_CODE }})
+          body: |
+            Signed release APK for **Video Player-YV** (`in.videoplayer.yourview`).
+
+            - **Version Name**: `${{ env.APP_VERSION_NAME }}`
+            - **Version Code**: `${{ env.APP_VERSION_CODE }}`
+            - **Signing Certificate SHA-256**: `${{ env.CERT_SHA256 }}`
+            - **Signing Keystore**: Original project certificate (`debug.keystore.base64` compatible for smooth in-place updates)
+          files: |
+            ${{ steps.package.outputs.apk_path }}
+            ${{ steps.package.outputs.sha_path }}

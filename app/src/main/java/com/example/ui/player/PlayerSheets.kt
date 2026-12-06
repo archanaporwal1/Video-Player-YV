@@ -1,0 +1,564 @@
+package com.example.ui.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.SleepTimerOption
+import com.example.data.model.SubtitleStyleConfig
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SubtitleSettingsSheet(
+    subtitleStyle: SubtitleStyleConfig,
+    externalSubtitleName: String?,
+    externalSubtitleCount: Int,
+    embeddedTextTracks: List<TrackOptionUi>,
+    embeddedAudioTracks: List<TrackOptionUi>,
+    onLoadSubtitleFile: () -> Unit,
+    onClearExternalSubtitle: () -> Unit,
+    onSelectTrack: (TrackOptionUi) -> Unit,
+    onDisableEmbeddedText: () -> Unit,
+    onUpdateStyle: (SubtitleStyleConfig) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Subtitles,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Audio & Subtitles", style = MaterialTheme.typography.titleLarge)
+                }
+                Switch(
+                    checked = subtitleStyle.enabled,
+                    onCheckedChange = { onUpdateStyle(subtitleStyle.copy(enabled = it)) },
+                    modifier = Modifier.testTag("subtitle_enabled_switch")
+                )
+            }
+
+            // External .srt / .vtt picker card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("External Subtitles (.srt / .vtt)", style = MaterialTheme.typography.titleSmall)
+                if (externalSubtitleName != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = externalSubtitleName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "$externalSubtitleCount cues loaded • Auto-synced",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        IconButton(onClick = onClearExternalSubtitle) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove subtitle file")
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = onLoadSubtitleFile,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("load_subtitle_file_button")
+                ) {
+                    Icon(Icons.Rounded.UploadFile, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (externalSubtitleName == null) "Load .SRT or .VTT File" else "Replace Subtitle File")
+                }
+            }
+
+            // Subtitle Sync Delay (+/- 0.5s)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val offsetSeconds = subtitleStyle.syncOffsetMs / 1000.0
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Subtitle Sync Delay", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = String.format("%+.1fs", offsetSeconds),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            onUpdateStyle(subtitleStyle.copy(syncOffsetMs = subtitleStyle.syncOffsetMs - 500L))
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("subtitle_delay_minus")
+                    ) {
+                        Icon(Icons.Rounded.Remove, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("0.5s")
+                    }
+                    TextButton(
+                        onClick = { onUpdateStyle(subtitleStyle.copy(syncOffsetMs = 0L)) },
+                        modifier = Modifier.testTag("subtitle_delay_reset")
+                    ) {
+                        Text("Reset")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onUpdateStyle(subtitleStyle.copy(syncOffsetMs = subtitleStyle.syncOffsetMs + 500L))
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("subtitle_delay_plus")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("0.5s")
+                    }
+                }
+            }
+
+            // Appearance customization
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Font Size", style = MaterialTheme.typography.titleSmall)
+                    Text("${subtitleStyle.fontSizeSp.roundToInt()}sp", style = MaterialTheme.typography.labelMedium)
+                }
+                Slider(
+                    value = subtitleStyle.fontSizeSp,
+                    onValueChange = { onUpdateStyle(subtitleStyle.copy(fontSizeSp = it)) },
+                    valueRange = 13f..30f
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Background Opacity", style = MaterialTheme.typography.titleSmall)
+                    Text("${(subtitleStyle.backgroundOpacity * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                }
+                Slider(
+                    value = subtitleStyle.backgroundOpacity,
+                    onValueChange = { onUpdateStyle(subtitleStyle.copy(backgroundOpacity = it)) },
+                    valueRange = 0f..0.92f
+                )
+
+                Text("Subtitle Text Color", style = MaterialTheme.typography.titleSmall)
+                val colors = listOf(
+                    0xFFFFFFFFL to "White",
+                    0xFFE5B95CL to "Gold",
+                    0xFFFDE047L to "Yellow",
+                    0xFF38BDF8L to "Cyan",
+                    0xFF4ADE80L to "Mint"
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    colors.forEach { (argb, label) ->
+                        val selected = subtitleStyle.textColorArgb == argb
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb.toInt()))
+                                .border(
+                                    width = if (selected) 3.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    shape = CircleShape
+                                )
+                                .clickable { onUpdateStyle(subtitleStyle.copy(textColorArgb = argb)) }
+                        )
+                    }
+                }
+
+                // Live Preview Pill
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF0A0D14))
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Sample Subtitle Preview • YourView",
+                        fontSize = subtitleStyle.fontSizeSp.sp,
+                        color = Color(subtitleStyle.textColorArgb.toInt()),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = subtitleStyle.backgroundOpacity))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (embeddedTextTracks.isNotEmpty() || embeddedAudioTracks.isNotEmpty()) {
+                HorizontalDivider()
+            }
+
+            if (embeddedTextTracks.isNotEmpty()) {
+                Text("Stream Caption Tracks", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = embeddedTextTracks.none { it.isSelected },
+                        onClick = onDisableEmbeddedText,
+                        label = { Text("Off") }
+                    )
+                    embeddedTextTracks.forEach { track ->
+                        FilterChip(
+                            selected = track.isSelected,
+                            onClick = { onSelectTrack(track) },
+                            label = { Text(track.label) }
+                        )
+                    }
+                }
+            }
+
+            if (embeddedAudioTracks.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Audiotrack, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Audio Tracks", style = MaterialTheme.typography.titleSmall)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    embeddedAudioTracks.forEach { track ->
+                        FilterChip(
+                            selected = track.isSelected,
+                            onClick = { onSelectTrack(track) },
+                            label = { Text(track.label) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SpeedAndSleepSheet(
+    currentSpeed: Float,
+    sleepTimerOption: SleepTimerOption,
+    sleepRemainingSeconds: Int?,
+    onSelectSpeed: (Float) -> Unit,
+    onSelectSleepTimer: (SleepTimerOption) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(10.dp))
+                Text("Playback Speed", style = MaterialTheme.typography.titleLarge)
+            }
+
+            val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                speeds.forEach { speed ->
+                    val label = if (speed == 1.0f) "1x Normal" else "${speed}x"
+                    FilterChip(
+                        selected = kotlin.math.abs(currentSpeed - speed) < 0.01f,
+                        onClick = { onSelectSpeed(speed) },
+                        label = { Text(label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier.testTag("speed_chip_${speed}")
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Sleep Timer", style = MaterialTheme.typography.titleLarge)
+                }
+                if (sleepRemainingSeconds != null) {
+                    val m = sleepRemainingSeconds / 60
+                    val s = sleepRemainingSeconds % 60
+                    Text(
+                        text = String.format("%02d:%02d left", m, s),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SleepTimerOption.entries.forEach { option ->
+                    FilterChip(
+                        selected = sleepTimerOption == option,
+                        onClick = { onSelectSleepTimer(option) },
+                        label = { Text(option.label) },
+                        modifier = Modifier.testTag("sleep_chip_${option.name}")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HowToConnectTvDialog(
+    onOpenRemotePreview: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Tv,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(32.dp)
+            )
+        },
+        title = { Text("How to Connect Your TV") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                GuideRow(
+                    icon = Icons.Rounded.Wifi,
+                    title = "1. Same Wi-Fi Network",
+                    body = "Ensure your Android phone and Chromecast, Google TV, or Android TV are connected to the same Wi-Fi network."
+                )
+                GuideRow(
+                    icon = Icons.Rounded.Cast,
+                    title = "2. Tap the Cast Button",
+                    body = "Tap the Cast icon in the top bar or inside the video HUD to discover nearby Smart TVs and transfer playback instantly."
+                )
+                GuideRow(
+                    icon = Icons.Rounded.Link,
+                    title = "3. Lock-Screen & Background Continuity",
+                    body = "Online MP4/HLS URLs keep streaming directly on your TV even when your phone locks. Local files continue via the background MediaSession."
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text("Got It")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                onDismiss()
+                onOpenRemotePreview()
+            }) {
+                Text("Open TV Remote")
+            }
+        }
+    )
+}
+
+@Composable
+private fun GuideRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    body: String
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.padding(top = 2.dp)
+        )
+        Column {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun OpenStreamUrlDialog(
+    onPlayUrl: (url: String, title: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var url by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Open Stream URL") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Enter an MP4, MKV, WebM, or HLS (.m3u8) stream link.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("Video URL (https://...)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("stream_url_input")
+                )
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("stream_title_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (url.isNotBlank()) {
+                        onPlayUrl(url, title)
+                        onDismiss()
+                    }
+                },
+                enabled = url.isNotBlank(),
+                modifier = Modifier.testTag("play_stream_url_button")
+            ) {
+                Text("Play Now")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}

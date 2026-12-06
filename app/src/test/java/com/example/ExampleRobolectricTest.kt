@@ -1,0 +1,170 @@
+package com.example
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.AppDatabase
+import com.example.data.local.MediaRepository
+import com.example.data.model.SampleStreams
+import com.example.media.PlaybackService
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ExampleRobolectricTest {
+
+    private val serviceRule = object : TestWatcher() {
+        private var serviceController: org.robolectric.android.controller.ServiceController<PlaybackService>? = null
+
+        override fun starting(description: Description) {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val controller = Robolectric.buildService(PlaybackService::class.java).create()
+            serviceController = controller
+            val binder = controller.get().onBind(
+                Intent("androidx.media3.session.MediaSessionService")
+            )
+            val componentName = ComponentName(app, PlaybackService::class.java)
+            Shadows.shadowOf(app).setComponentNameAndServiceForBindService(componentName, binder)
+            Shadows.shadowOf(app).setComponentNameAndServiceForBindServiceForIntent(
+                Intent("androidx.media3.session.MediaSessionService").setComponent(componentName),
+                componentName,
+                binder
+            )
+        }
+
+        override fun finished(description: Description) {
+            serviceController?.destroy()
+            serviceController = null
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @get:Rule
+    val ruleChain: RuleChain = RuleChain.outerRule(serviceRule).around(composeRule)
+
+    @Test
+    fun `read app name and package id from context`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val appName = context.getString(R.string.app_name)
+        assertEquals("Video Player-YV", appName)
+        assertEquals("in.videoplayer.yourview", context.packageName)
+    }
+
+    @Test
+    fun `room history and queue persistence work end to end`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = AppDatabase.getInstance(context)
+        val repo = MediaRepository(db.mediaDao())
+
+        val sample = SampleStreams.items.first()
+        repo.savePlaybackProgress(sample, positionMs = 24_000L, durationMs = 52_000L)
+        val saved = repo.getSavedPosition(sample.url)
+        assertNotNull(saved)
+        assertEquals(24_000L, saved?.positionMs)
+
+        repo.replaceQueue(SampleStreams.items.take(2))
+        val q = repo.queue.first()
+        assertEquals(2, q.size)
+        assertEquals(sample.url, q.first().url)
+    }
+
+    @Test
+    fun `main activity launches and navigates across library queue settings and dialogs`() {
+        composeRule.waitForIdle()
+
+        // Top bar branding & Library quick actions
+        composeRule.onNodeWithText("Video Player-YV").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_url_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("pick_local_video_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("how_to_connect_tv_button").assertIsDisplayed()
+
+        // Open Stream URL dialog
+        composeRule.onNodeWithTag("open_url_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Open Stream URL").assertIsDisplayed()
+        composeRule.onNodeWithTag("stream_url_input").performTextInput("https://media.w3.org/2010/05/bunny/trailer.mp4")
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.waitForIdle()
+
+        // Switch to Queue tab & sub-sections
+        composeRule.onNodeWithTag("nav_queue").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Auto-Play Next").assertIsDisplayed()
+        composeRule.onNodeWithTag("repeat_mode_chip").performClick()
+        composeRule.onNodeWithTag("section_tab_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("section_tab_2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Offline Media Cache").assertIsDisplayed()
+
+        // Switch to Settings tab & open Subtitle customization sheet
+        composeRule.onNodeWithTag("nav_settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Appearance & Dark Mode").assertIsDisplayed()
+        composeRule.onNodeWithTag("theme_chip_LIGHT").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("theme_chip_DARK").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Customize Subtitles & Load .SRT/.VTT").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Audio & Subtitles").assertIsDisplayed()
+        composeRule.onNodeWithTag("subtitle_delay_plus").performScrollTo().performClick()
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `player overlay touch lock aspect ratio and tv remote preview function cleanly`() {
+        composeRule.waitForIdle()
+
+        // Launch TV guide -> Open TV Remote preview
+        composeRule.onNodeWithTag("how_to_connect_tv_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("How to Connect Your TV").assertIsDisplayed()
+        composeRule.onNodeWithText("Open TV Remote").performClick()
+        composeRule.waitForIdle()
+
+        // Verify CastRemoteView renders and can return to phone player view
+        composeRule.onNodeWithText("Back to Phone View").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Back to Phone View").performClick()
+        composeRule.waitForIdle()
+
+        // Cycle aspect ratio Fit -> Fill
+        composeRule.onNodeWithTag("player_aspect_ratio_button").assertIsDisplayed()
+        composeRule.onNodeWithText("Fit").assertIsDisplayed()
+        composeRule.onNodeWithTag("player_aspect_ratio_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Fill").assertIsDisplayed()
+
+        // Activate Touch Lock and verify Unlock button appears, then unlock
+        composeRule.onNodeWithTag("player_lock_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("unlock_screen_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("unlock_screen_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("player_aspect_ratio_button").assertIsDisplayed()
+    }
+}

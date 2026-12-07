@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.local.MediaRepository
+import com.example.data.local.UserPreferencesRepository
 import com.example.data.model.DirectStreamPresets
 import com.example.data.model.VideoItem
 import com.example.data.model.extractYouTubeVideoId
@@ -191,5 +192,44 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("unlock_screen_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("player_aspect_ratio_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `topbar cast button opens smart tv sheet and search scope filters switch cleanly`() {
+        composeRule.waitForIdle()
+
+        // Tap top bar Cast button -> unified Smart TV Device Sheet opens
+        composeRule.onNodeWithTag("topbar_cast_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cast_device_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("Cast to Smart TV").assertIsDisplayed()
+        composeRule.onNodeWithTag("cast_tv_remote_preview_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Return from TV Remote to player, then collapse back to Library
+        composeRule.onNodeWithText("Back to Phone View").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("player_back_button").performClick()
+        composeRule.waitForIdle()
+
+        // Scroll to Library search & verify SearchScope chips sit cleanly above MiniPlayer
+        composeRule.onNodeWithTag("library_lazy_column").performScrollToNode(hasTestTag("search_scope_ALL_VIDEOS"))
+        composeRule.onNodeWithTag("search_scope_ALL_VIDEOS").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_scope_TRAILERS").performClick()
+        composeRule.onNodeWithTag("search_scope_FULL_AND_MOVIES").performClick()
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `recent searches persist and remove cleanly in preferences`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = UserPreferencesRepository(context)
+        prefs.clearRecentSearches()
+        prefs.addRecentSearch("Interstellar trailer")
+        prefs.addRecentSearch("Dune 2")
+        val list = prefs.recentSearches.first()
+        assertEquals(listOf("Dune 2", "Interstellar trailer"), list)
+        prefs.removeRecentSearch("Dune 2")
+        assertEquals(listOf("Interstellar trailer"), prefs.recentSearches.first())
     }
 }

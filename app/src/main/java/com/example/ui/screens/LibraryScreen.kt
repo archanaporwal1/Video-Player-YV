@@ -27,13 +27,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LocalMovies
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,6 +46,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -66,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.local.WatchHistoryEntity
+import com.example.data.model.SearchScope
 import com.example.data.model.TrailerCategory
 import com.example.data.model.VideoItem
 import com.example.ui.player.TrailerFeedState
@@ -75,10 +80,15 @@ import com.example.ui.player.formatDurationMs
 fun LibraryScreen(
     trailerFeed: TrailerFeedState,
     watchHistory: List<WatchHistoryEntity>,
+    recentSearches: List<String>,
     currentPlayingUrl: String?,
     onSelectCategory: (TrailerCategory) -> Unit,
+    onSelectSearchScope: (SearchScope) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
+    onSelectSuggestionOrRecent: (String) -> Unit,
+    onRemoveRecentSearch: (String) -> Unit,
+    onClearRecentSearches: () -> Unit,
     onRefreshTrailers: () -> Unit,
     onPlayVideo: (VideoItem, Long?) -> Unit,
     onAddToQueue: (VideoItem) -> Unit,
@@ -202,9 +212,9 @@ fun LibraryScreen(
             }
         }
 
-        // YouTube Movie Trailers Header, Live Search & Category Chips
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Online Movie & Video Search Header & Input
+        item(key = "search_header_and_input") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -220,7 +230,7 @@ fun LibraryScreen(
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = if (trailerFeed.isSearchMode) "Trailer Search" else "YouTube Movie Trailers",
+                            text = if (trailerFeed.isSearchMode) "Online Movie & Video Search" else "YouTube Trailers & Movies",
                             style = MaterialTheme.typography.titleLarge
                         )
                     }
@@ -238,7 +248,7 @@ fun LibraryScreen(
                 OutlinedTextField(
                     value = trailerFeed.searchQuery,
                     onValueChange = onSearchQueryChange,
-                    placeholder = { Text("Search movie trailers on YouTube...") },
+                    placeholder = { Text("Search any movie, trailer, or video...") },
                     leadingIcon = {
                         Icon(Icons.Rounded.Search, contentDescription = null)
                     },
@@ -248,7 +258,8 @@ fun LibraryScreen(
                                 onClick = {
                                     onSearchQueryChange("")
                                     focusManager.clearFocus()
-                                }
+                                },
+                                modifier = Modifier.testTag("clear_search_button")
                             ) {
                                 Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
                             }
@@ -271,7 +282,130 @@ fun LibraryScreen(
                         .fillMaxWidth()
                         .testTag("trailer_search_input")
                 )
+            }
+        }
 
+        // Search Scope Filter Chips (All Videos / Trailers / Movies & Full)
+        item(key = "search_scope_row") {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(SearchScope.entries, key = { it.name }) { scope ->
+                    FilterChip(
+                        selected = trailerFeed.searchScope == scope,
+                        onClick = { onSelectSearchScope(scope) },
+                        label = { Text(scope.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ),
+                        modifier = Modifier.testTag("search_scope_${scope.name}")
+                    )
+                }
+            }
+        }
+
+        // Instant YouTube Autocomplete Suggestions
+        if (trailerFeed.searchQuery.isNotBlank() && trailerFeed.suggestions.isNotEmpty()) {
+            item(key = "search_suggestions") {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("search_suggestions_row")
+                ) {
+                    items(trailerFeed.suggestions, key = { it }) { suggestion ->
+                        AssistChip(
+                            onClick = {
+                                focusManager.clearFocus()
+                                onSelectSuggestionOrRecent(suggestion)
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = suggestion,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Recent Searches Row (shown when query is empty)
+        if (trailerFeed.searchQuery.isBlank() && recentSearches.isNotEmpty()) {
+            item(key = "recent_searches") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Recent Searches",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(
+                            onClick = onClearRecentSearches,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text("Clear", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("recent_searches_row")
+                    ) {
+                        items(recentSearches, key = { it }) { recent ->
+                            InputChip(
+                                selected = false,
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    onSelectSuggestionOrRecent(recent)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.History,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { onRemoveRecentSearch(recent) },
+                                        modifier = Modifier.size(20.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "Remove $recent",
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = recent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Category Filter Chips
+        item(key = "category_chips_row") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -322,7 +456,11 @@ fun LibraryScreen(
                         ) {
                             CircularProgressIndicator()
                             Text(
-                                text = "Fetching latest YouTube movie trailers...",
+                                text = if (trailerFeed.isSearchMode) {
+                                    "Searching YouTube videos & trailers..."
+                                } else {
+                                    "Fetching latest YouTube movie trailers..."
+                                },
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
@@ -374,9 +512,9 @@ fun LibraryScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("No matching trailers found", style = MaterialTheme.typography.titleMedium)
+                            Text("No matching videos found", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Try another movie title or switch back to Trending.",
+                                text = "Try another movie title, switch search scope, or browse Trending.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

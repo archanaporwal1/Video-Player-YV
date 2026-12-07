@@ -20,13 +20,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
@@ -39,19 +44,23 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,11 +71,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.DirectStreamPresets
 import com.example.data.model.SleepTimerOption
 import com.example.data.model.SubtitleStyleConfig
+import com.example.data.model.VideoItem
+import com.example.media.CastDiscoveryState
+import com.example.ui.theme.TealAccent
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -587,3 +600,313 @@ fun OpenStreamUrlDialog(
         }
     )
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CastDeviceSheet(
+    discoveryState: CastDiscoveryState,
+    currentVideo: VideoItem?,
+    isCastingRemote: Boolean,
+    activeCastName: String,
+    onStartDiscovery: () -> Unit,
+    onStopDiscovery: () -> Unit,
+    onConnectRoute: (String) -> Unit,
+    onDisconnect: () -> Unit,
+    onOpenRemotePreview: () -> Unit,
+    onOpenSystemCastSettings: () -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
+    onOpenSetupGuide: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    DisposableEffect(Unit) {
+        onStartDiscovery()
+        onDispose { onStopDiscovery() }
+    }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+                .testTag("cast_device_sheet"),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isCastingRemote) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                        contentDescription = null,
+                        tint = if (isCastingRemote) TealAccent else MaterialTheme.colorScheme.primary
+                    )
+                    Column {
+                        Text("Cast to Smart TV", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = if (discoveryState.isScanning) "Scanning Wi-Fi for nearby TVs..." else "Ready for Google Cast & Wireless Display",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onStartDiscovery,
+                    modifier = Modifier.testTag("cast_rescan_button")
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Rescan")
+                }
+            }
+
+            if (discoveryState.isScanning) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                )
+            }
+
+            val connectedLabel = discoveryState.activeDeviceName ?: if (isCastingRemote) activeCastName else null
+            if (connectedLabel != null) {
+                Surface(
+                    color = TealAccent.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, TealAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.CastConnected, contentDescription = null, tint = TealAccent)
+                            Text(
+                                text = "Connected to $connectedLabel",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TealAccent
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenRemotePreview()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Open TV Remote")
+                            }
+                            OutlinedButton(
+                                onClick = onDisconnect,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Disconnect")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live discovered Cast routes
+            if (discoveryState.routes.isNotEmpty()) {
+                Text("Available Wi-Fi TVs", style = MaterialTheme.typography.titleSmall)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    discoveryState.routes.forEach { route ->
+                        Surface(
+                            onClick = {
+                                onConnectRoute(route.id)
+                                onDismiss()
+                            },
+                            color = if (route.isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cast_route_${route.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tv,
+                                    contentDescription = null,
+                                    tint = if (route.isSelected) TealAccent else MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = route.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (route.isConnecting) "Connecting..." else route.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = if (route.isSelected) "Active" else "Connect",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (route.isSelected) TealAccent else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Wifi,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (discoveryState.isGmsAvailable) {
+                                    "No Chromecast / Google TV found yet"
+                                } else {
+                                    "Google Cast SDK unavailable on this device"
+                                },
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Make sure your phone and Smart TV share the same Wi-Fi, or use Wireless Screen Mirror below.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (currentVideo?.isYouTube == true) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "YouTube Video on Smart TV",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "YouTube videos cannot stream directly through generic Chromecast receivers. Launch directly in the YouTube app to cast cleanly to your TV.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenExternalUrl(currentVideo.url)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cast_open_youtube_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open in YouTube TV / App")
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            OutlinedButton(
+                onClick = {
+                    onDismiss()
+                    onOpenSystemCastSettings()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("cast_screen_mirror_button")
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ScreenShare, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Wireless Display / Screen Mirror")
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenRemotePreview()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("cast_tv_remote_preview_button")
+                ) {
+                    Icon(Icons.Rounded.Tv, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("TV Remote")
+                }
+                TextButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenSetupGuide()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("cast_setup_guide_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Setup Guide")
+                }
+            }
+        }
+    }
+}
+

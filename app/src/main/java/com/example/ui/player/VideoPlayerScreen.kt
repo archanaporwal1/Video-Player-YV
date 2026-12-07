@@ -157,6 +157,7 @@ fun VideoPlayerScreen(
     onSetVolumeExact: (Float) -> Unit,
     onOpenSubtitles: () -> Unit,
     onOpenSpeedSleep: () -> Unit,
+    onOpenCastSheet: () -> Unit,
     onOpenCastHelp: () -> Unit,
     onToggleCastPreview: (Boolean) -> Unit,
     onPlayNext: () -> Unit,
@@ -194,8 +195,8 @@ fun VideoPlayerScreen(
     }
 
     // Auto-hide HUD after 3 seconds of inactivity while playing
-    LaunchedEffect(hudVisible, uiState.isPlaying, interactionNonce, uiState.isScreenLocked) {
-        if (hudVisible && uiState.isPlaying && !uiState.isScreenLocked && !uiState.isCastingRemote) {
+    LaunchedEffect(hudVisible, uiState.isPlaying, interactionNonce, uiState.isScreenLocked, uiState.playbackError) {
+        if (hudVisible && uiState.isPlaying && !uiState.isScreenLocked && !uiState.isCastingRemote && uiState.playbackError == null) {
             delay(3_000L)
             hudVisible = false
         }
@@ -275,6 +276,7 @@ fun VideoPlayerScreen(
                 onSetVolumeExact = onSetVolumeExact,
                 onToggleSubtitles = onToggleSubtitlesEnabled,
                 onDisconnectRemote = { onToggleCastPreview(false) },
+                onOpenCastSheet = onOpenCastSheet,
                 onOpenCastHelp = onOpenCastHelp
             )
         } else {
@@ -327,6 +329,35 @@ fun VideoPlayerScreen(
                         player = player,
                         modifier = videoModifier,
                         contentScale = contentScale
+                    )
+                }
+
+                // Smooth poster cover while YouTube IFrame initializes at 00:00
+                if (activeVideo?.isYouTube == true &&
+                    uiState.isBuffering &&
+                    uiState.currentPositionMs == 0L &&
+                    uiState.playbackError == null &&
+                    activeVideo.artworkUrl.isNotBlank()
+                ) {
+                    AsyncImage(
+                        model = activeVideo.artworkUrl,
+                        contentDescription = activeVideo.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = videoModifier
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.44f))
+                    )
+                }
+
+                // Clean dark scrim when an embed/playback error occurs so clipped WebView HTML never leaks through
+                if (uiState.playbackError != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.88f))
                     )
                 }
 
@@ -535,57 +566,6 @@ fun VideoPlayerScreen(
                         )
                     }
 
-                    // Playback Error Banner
-                    if (uiState.playbackError != null) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = uiState.playbackError,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    textAlign = TextAlign.Center
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Button(onClick = onRetry) {
-                                        Text("Retry")
-                                    }
-                                    OutlinedButton(onClick = onPlayNext) {
-                                        Text("Next Video")
-                                    }
-                                }
-                                if (uiState.currentVideo?.isYouTube == true) {
-                                    FilledTonalButton(
-                                        onClick = {
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, Uri.parse(uiState.currentVideo.url))
-                                                )
-                                            }
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Open in YouTube")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     // Screen Lock subtle Unlock button
                     if (uiState.isScreenLocked) {
                         Box(
@@ -616,9 +596,9 @@ fun VideoPlayerScreen(
                         }
                     }
 
-                    // Player Controls HUD
+                    // Player Controls HUD (stays visible when playbackError != null so user can exit or Cast)
                     AnimatedVisibility(
-                        visible = hudVisible && !uiState.isScreenLocked,
+                        visible = (hudVisible || uiState.playbackError != null) && !uiState.isScreenLocked,
                         enter = fadeIn(),
                         exit = fadeOut(),
                         modifier = Modifier.fillMaxSize()
@@ -675,8 +655,93 @@ fun VideoPlayerScreen(
                                 onOpenSpeedSleep()
                                 interactionNonce++
                             },
+                            onOpenCastSheet = {
+                                onOpenCastSheet()
+                                interactionNonce++
+                            },
                             onOpenRemotePreview = { onToggleCastPreview(true) }
                         )
+                    }
+
+                    // Clean, Non-Overlapping Playback Error Recovery Card (rendered above HUD)
+                    if (uiState.playbackError != null) {
+                        Surface(
+                            color = ObsidianElevated,
+                            shape = RoundedCornerShape(20.dp),
+                            shadowElevation = 10.dp,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 24.dp)
+                                .widthIn(max = 400.dp)
+                                .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                                .testTag("playback_error_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "Playback Restricted",
+                                    color = GoldPrimary,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = uiState.playbackError,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    textAlign = TextAlign.Center
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = onRetry,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = GoldPrimary,
+                                            contentColor = ObsidianDeep
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("error_retry_button")
+                                    ) {
+                                        Text("Retry")
+                                    }
+                                    OutlinedButton(
+                                        onClick = onPlayNext,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("error_next_button")
+                                    ) {
+                                        Text("Next Video", color = Color.White)
+                                    }
+                                }
+                                if (uiState.currentVideo?.isYouTube == true) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(uiState.currentVideo.url))
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("error_open_youtube_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Open in YouTube")
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // "Resume from MM:SS" Prompt Banner
@@ -755,6 +820,7 @@ private fun PlayerHudOverlay(
     onEnterPip: () -> Unit,
     onOpenSubtitles: () -> Unit,
     onOpenSpeedSleep: () -> Unit,
+    onOpenCastSheet: () -> Unit,
     onOpenRemotePreview: () -> Unit
 ) {
     Box(
@@ -824,11 +890,11 @@ private fun PlayerHudOverlay(
                 }
             }
 
-            // Native Media3 Cast Discovery Button + TV Remote button
+            // One-tap Smart TV Cast Sheet button + TV Remote button
             SafeCastRouteButton(
                 isCasting = uiState.isCastingRemote,
-                onFallbackClick = onOpenRemotePreview,
-                tint = Color.White,
+                onFallbackClick = onOpenCastSheet,
+                tint = if (uiState.isCastingRemote) TealAccent else Color.White,
                 modifier = Modifier
                     .size(48.dp)
                     .testTag("player_cast_route_button")
@@ -868,79 +934,81 @@ private fun PlayerHudOverlay(
             }
         }
 
-        // Center Transport Controls
-        Row(
-            modifier = Modifier.align(Alignment.Center),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onPlayPrev,
-                modifier = Modifier.size(48.dp)
+        // Center Transport Controls (suppressed when an error card is visible so buttons never collide)
+        if (uiState.playbackError == null) {
+            Row(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipPrevious,
-                    contentDescription = "Previous video",
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
+                IconButton(
+                    onClick = onPlayPrev,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Previous video",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
 
-            IconButton(
-                onClick = { onSeekBy(-10_000L) },
-                modifier = Modifier
-                    .size(54.dp)
-                    .testTag("player_rewind_10_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Replay10,
-                    contentDescription = "Rewind 10 seconds",
-                    tint = Color.White,
-                    modifier = Modifier.size(34.dp)
-                )
-            }
+                IconButton(
+                    onClick = { onSeekBy(-10_000L) },
+                    modifier = Modifier
+                        .size(54.dp)
+                        .testTag("player_rewind_10_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Replay10,
+                        contentDescription = "Rewind 10 seconds",
+                        tint = Color.White,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
 
-            FilledIconButton(
-                onClick = onTogglePlayPause,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = GoldPrimary,
-                    contentColor = ObsidianDeep
-                ),
-                modifier = Modifier
-                    .size(68.dp)
-                    .testTag("player_play_pause_button")
-            ) {
-                Icon(
-                    imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (uiState.isPlaying) "Pause" else "Play",
-                    modifier = Modifier.size(38.dp)
-                )
-            }
+                FilledIconButton(
+                    onClick = onTogglePlayPause,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = GoldPrimary,
+                        contentColor = ObsidianDeep
+                    ),
+                    modifier = Modifier
+                        .size(68.dp)
+                        .testTag("player_play_pause_button")
+                ) {
+                    Icon(
+                        imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (uiState.isPlaying) "Pause" else "Play",
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
 
-            IconButton(
-                onClick = { onSeekBy(10_000L) },
-                modifier = Modifier
-                    .size(54.dp)
-                    .testTag("player_forward_10_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Forward10,
-                    contentDescription = "Forward 10 seconds",
-                    tint = Color.White,
-                    modifier = Modifier.size(34.dp)
-                )
-            }
+                IconButton(
+                    onClick = { onSeekBy(10_000L) },
+                    modifier = Modifier
+                        .size(54.dp)
+                        .testTag("player_forward_10_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Forward10,
+                        contentDescription = "Forward 10 seconds",
+                        tint = Color.White,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
 
-            IconButton(
-                onClick = onPlayNext,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipNext,
-                    contentDescription = "Next video",
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp)
-                )
+                IconButton(
+                    onClick = onPlayNext,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "Next video",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
             }
         }
 
@@ -1226,6 +1294,7 @@ private fun CastRemoteView(
     onSetVolumeExact: (Float) -> Unit,
     onToggleSubtitles: () -> Unit,
     onDisconnectRemote: () -> Unit,
+    onOpenCastSheet: () -> Unit,
     onOpenCastHelp: () -> Unit
 ) {
     Column(
@@ -1271,7 +1340,7 @@ private fun CastRemoteView(
             }
             SafeCastRouteButton(
                 isCasting = true,
-                onFallbackClick = onOpenCastHelp,
+                onFallbackClick = onOpenCastSheet,
                 tint = TealAccent,
                 modifier = Modifier.size(48.dp)
             )

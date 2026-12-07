@@ -67,15 +67,18 @@ import androidx.media3.common.DeviceInfo
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.media.CastDiscoveryState
 import com.example.media.SafeCastRouteButton
 import com.example.cache.DownloadSnapshot
 import com.example.data.local.WatchHistoryEntity
 import com.example.data.model.RepeatModeOption
+import com.example.data.model.SearchScope
 import com.example.data.model.SleepTimerOption
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.ThemeMode
 import com.example.data.model.TrailerCategory
 import com.example.data.model.VideoItem
+import com.example.ui.player.CastDeviceSheet
 import com.example.ui.player.HowToConnectTvDialog
 import com.example.ui.player.OpenStreamUrlDialog
 import com.example.ui.player.PlayerUiState
@@ -99,16 +102,27 @@ fun MainAppScaffold(
     subtitleStyle: SubtitleStyleConfig,
     queue: List<VideoItem>,
     watchHistory: List<WatchHistoryEntity>,
+    recentSearches: List<String>,
+    castDiscoveryState: CastDiscoveryState,
     downloads: Map<String, DownloadSnapshot>,
     totalCacheBytes: Long,
     autoPlayNext: Boolean,
     repeatMode: RepeatModeOption,
     onSelectTrailerCategory: (TrailerCategory) -> Unit,
+    onSelectSearchScope: (SearchScope) -> Unit,
     onTrailerSearchQueryChange: (String) -> Unit,
     onTrailerSearchSubmit: () -> Unit,
+    onSelectSuggestionOrRecent: (String) -> Unit,
+    onRemoveRecentSearch: (String) -> Unit,
+    onClearRecentSearches: () -> Unit,
     onRefreshTrailers: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onPlayFallbackVideo: () -> Unit,
+    onStartCastDiscovery: () -> Unit,
+    onStopCastDiscovery: () -> Unit,
+    onConnectCastRoute: (String) -> Unit,
+    onDisconnectCastRoute: () -> Unit,
+    onOpenSystemCastSettings: () -> Unit,
     onPlayVideo: (VideoItem, Long?) -> Unit,
     onOpenCustomUrl: (String, String) -> Unit,
     onPickLocalVideo: () -> Unit,
@@ -159,6 +173,7 @@ fun MainAppScaffold(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showOpenUrlDialog by remember { mutableStateOf(false) }
     var showTvGuideDialog by remember { mutableStateOf(false) }
+    var showCastDeviceSheet by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var showSpeedSleepSheet by remember { mutableStateOf(false) }
 
@@ -229,7 +244,7 @@ fun MainAppScaffold(
                                 actions = {
                                     SafeCastRouteButton(
                                         isCasting = uiState.isCastingRemote,
-                                        onFallbackClick = { showTvGuideDialog = true },
+                                        onFallbackClick = { showCastDeviceSheet = true },
                                         modifier = Modifier
                                             .size(48.dp)
                                             .testTag("topbar_cast_button")
@@ -304,10 +319,15 @@ fun MainAppScaffold(
                                 0 -> LibraryScreen(
                                     trailerFeed = trailerFeed,
                                     watchHistory = watchHistory,
+                                    recentSearches = recentSearches,
                                     currentPlayingUrl = uiState.currentVideo?.url,
                                     onSelectCategory = onSelectTrailerCategory,
+                                    onSelectSearchScope = onSelectSearchScope,
                                     onSearchQueryChange = onTrailerSearchQueryChange,
                                     onSearchSubmit = onTrailerSearchSubmit,
+                                    onSelectSuggestionOrRecent = onSelectSuggestionOrRecent,
+                                    onRemoveRecentSearch = onRemoveRecentSearch,
+                                    onClearRecentSearches = onClearRecentSearches,
                                     onRefreshTrailers = onRefreshTrailers,
                                     onPlayVideo = onPlayVideo,
                                     onAddToQueue = onAddToQueue,
@@ -374,6 +394,7 @@ fun MainAppScaffold(
                 onSetVolumeExact = onSetVolumeExact,
                 onOpenSubtitles = { showSubtitleSheet = true },
                 onOpenSpeedSleep = { showSpeedSleepSheet = true },
+                onOpenCastSheet = { showCastDeviceSheet = true },
                 onOpenCastHelp = { showTvGuideDialog = true },
                 onToggleCastPreview = onToggleCastPreview,
                 onPlayNext = onPlayNext,
@@ -433,6 +454,24 @@ fun MainAppScaffold(
             onSelectSpeed = onSelectSpeed,
             onSelectSleepTimer = onSelectSleepTimer,
             onDismiss = { showSpeedSleepSheet = false }
+        )
+    }
+
+    if (showCastDeviceSheet) {
+        CastDeviceSheet(
+            discoveryState = castDiscoveryState,
+            currentVideo = uiState.currentVideo,
+            isCastingRemote = uiState.isCastingRemote,
+            activeCastName = uiState.castDeviceName,
+            onStartDiscovery = onStartCastDiscovery,
+            onStopDiscovery = onStopCastDiscovery,
+            onConnectRoute = onConnectCastRoute,
+            onDisconnect = onDisconnectCastRoute,
+            onOpenRemotePreview = onPlayFallbackVideo,
+            onOpenSystemCastSettings = onOpenSystemCastSettings,
+            onOpenExternalUrl = onOpenExternalUrl,
+            onOpenSetupGuide = { showTvGuideDialog = true },
+            onDismiss = { showCastDeviceSheet = false }
         )
     }
 }

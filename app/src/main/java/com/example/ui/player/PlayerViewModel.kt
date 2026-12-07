@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.media.AudioManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.annotation.OptIn
@@ -37,6 +38,7 @@ import com.example.data.local.WatchHistoryEntity
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.DirectStreamPresets
 import com.example.data.model.RepeatModeOption
+import com.example.data.model.SearchScope
 import com.example.data.model.SleepTimerOption
 import com.example.data.model.SubtitleCue
 import com.example.data.model.SubtitleStyleConfig
@@ -45,6 +47,7 @@ import com.example.data.model.TrailerCategory
 import com.example.data.model.VideoItem
 import com.example.data.model.extractYouTubeVideoId
 import com.example.data.remote.YouTubeTrailerRepository
+import com.example.media.CastDiscoveryState
 import com.example.media.CastSupport
 import com.example.media.PlaybackService
 import com.example.media.SubtitleParser
@@ -71,6 +74,9 @@ data class TrailerFeedState(
     val trailers: List<VideoItem> = emptyList(),
     val selectedCategory: TrailerCategory = TrailerCategory.TRENDING,
     val searchQuery: String = "",
+    val searchScope: SearchScope = SearchScope.ALL_VIDEOS,
+    val suggestions: List<String> = emptyList(),
+    val isLoadingSuggestions: Boolean = false,
     val isLoading: Boolean = true,
     val isSearchMode: Boolean = false,
     val errorMessage: String? = null
@@ -160,6 +166,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val watchHistory: StateFlow<List<WatchHistoryEntity>> = repository.watchHistory.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
+    val recentSearches: StateFlow<List<String>> = prefsRepo.recentSearches.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
+    val castDiscoveryState: StateFlow<CastDiscoveryState> = CastSupport.discoveryState
     val downloads: StateFlow<Map<String, DownloadSnapshot>> = CacheHolder.downloads
     val totalCacheBytes: StateFlow<Long> = CacheHolder.totalCacheBytes
 
@@ -171,7 +181,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var sleepTimerJob: Job? = null
     private var positionTickerJob: Job? = null
     private var trailerFetchJob: Job? = null
+    private var searchDebounceJob: Job? = null
+    private var suggestionDebounceJob: Job? = null
     private var lastHistorySaveMs: Long = 0L
+    private var optimisticSeekUntilElapsedMs: Long = 0L
     private var pendingPlayRequest: Triple<VideoItem, Boolean, Long?>? = null
     private var activeYouTubeStartMs: Long = 0L
     private var manualCastPreview: Boolean = false
@@ -298,10 +311,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectTrailerCategory(category: TrailerCategory) {
+        searchDebounceJob?.cancel()
+        suggestionDebounceJob?.cancel()
         _trailerFeed.update {
             it.copy(
                 selectedCategory = category,
                 searchQuery = "",
+                suggestions = emptyList(),
+                isLoadingSuggestions = false,
                 isSearchMode = false
             )
         }
@@ -310,17 +327,86 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateTrailerSearchQuery(query: String) {
         _trailerFeed.update { it.copy(searchQuery = query) }
-        if (query.isBlank() && _trailerFeed.value.isSearchMode) {
-            selectTrailerCategory(_trailerFeed.value.selectedCategory)
+        suggestionDebounceJob?.cancel()
+        searchDebounceJob?.cancel()
+
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            if (_trailerFeed.value.isSearchMode) {
+                selectTrailerCategory(_trailerFeed.value.selectedCategory)
+            } else {
+                _trailerFeed.update { it.copy(suggestions = emptyList(), isLoadingSuggestions = false) }
+            }
+            return
+        }
+
+        if (trimmed.length < 2) {
+            _trailerFeed.update { it.copy(suggestions = emptyList(), isLoadingSuggestions = false) }
+            return
+        }
+
+        suggestionDebounceJob = viewModelScope.launch {
+            delay(180L)
+            _trailerFeed.update { it.copy(isLoadingSuggestions = true) }
+            val suggestions = trailerRepository.fetchAutocompleteSuggestions(trimmed)
+            _trailerFeed.update {
+                it.copy(
+                    suggestions = suggestions,
+                    isLoadingSuggestions = false
+                )
+            }
+        }
+
+        searchDebounceJob = viewModelScope.launch {
+            delay(380L)
+            executeYouTubeSearch(trimmed, saveToRecent = false)
         }
     }
 
+    fun selectSearchScope(scope: SearchScope) {
+        if (_trailerFeed.value.searchScope == scope) return
+        _trailerFeed.update { it.copy(searchScope = scope) }
+        val clean = _trailerFeed.value.searchQuery.trim()
+        if (clean.isNotBlank()) {
+            searchDebounceJob?.cancel()
+            executeYouTubeSearch(clean, saveToRecent = false)
+        }
+    }
+
+    fun applySearchSuggestion(query: String) {
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        _trailerFeed.update {
+            it.copy(
+                searchQuery = clean,
+                suggestions = emptyList(),
+                isLoadingSuggestions = false
+            )
+        }
+        searchYouTubeTrailers(clean)
+    }
+
+    fun removeRecentSearch(query: String) {
+        viewModelScope.launch { prefsRepo.removeRecentSearch(query) }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch { prefsRepo.clearRecentSearches() }
+    }
+
     fun searchYouTubeTrailers(queryInput: String = _trailerFeed.value.searchQuery) {
+        searchDebounceJob?.cancel()
+        suggestionDebounceJob?.cancel()
         val clean = queryInput.trim()
         if (clean.isBlank()) {
             selectTrailerCategory(_trailerFeed.value.selectedCategory)
             return
         }
+        _trailerFeed.update { it.copy(suggestions = emptyList(), isLoadingSuggestions = false) }
+        executeYouTubeSearch(clean, saveToRecent = true)
+    }
+
+    private fun executeYouTubeSearch(clean: String, saveToRecent: Boolean) {
         trailerFetchJob?.cancel()
         trailerFetchJob = viewModelScope.launch {
             _trailerFeed.update {
@@ -331,7 +417,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     errorMessage = null
                 )
             }
-            val result = trailerRepository.searchTrailers(clean)
+            if (saveToRecent) {
+                prefsRepo.addRecentSearch(clean)
+            }
+            val result = trailerRepository.searchTrailers(clean, _trailerFeed.value.searchScope)
             result.onSuccess { items ->
                 _trailerFeed.update {
                     it.copy(
@@ -344,7 +433,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 _trailerFeed.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = err.localizedMessage ?: "Failed to search YouTube trailers."
+                        errorMessage = err.localizedMessage ?: "Failed to search YouTube videos."
                     )
                 }
             }
@@ -440,9 +529,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         val pos = player.currentPosition.coerceAtLeast(0L)
                         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
                         val buf = player.bufferedPosition.coerceAtLeast(0L)
+                        val allowPosUpdate = SystemClock.elapsedRealtime() >= optimisticSeekUntilElapsedMs
                         _uiState.update {
                             it.copy(
-                                currentPositionMs = pos,
+                                currentPositionMs = if (allowPosUpdate) pos else it.currentPositionMs,
                                 durationMs = dur,
                                 bufferedPositionMs = buf,
                                 isPlaying = player.isPlaying
@@ -647,9 +737,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onYouTubeProgress(positionMs: Long, durationMs: Long) {
         if (_uiState.value.currentVideo?.isYouTube != true) return
+        val allowPosUpdate = SystemClock.elapsedRealtime() >= optimisticSeekUntilElapsedMs
         _uiState.update {
             it.copy(
-                currentPositionMs = positionMs,
+                currentPositionMs = if (allowPosUpdate) positionMs else it.currentPositionMs,
                 durationMs = if (durationMs > 0L) durationMs else it.durationMs
             )
         }
@@ -670,6 +761,52 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         return _trailerFeed.value.trailers.firstOrNull()
             ?: queue.value.firstOrNull()
             ?: DirectStreamPresets.items.first()
+    }
+
+    fun startCastDiscovery() {
+        CastSupport.startRouteDiscovery(appContext)
+    }
+
+    fun stopCastDiscovery() {
+        CastSupport.stopRouteDiscovery(appContext)
+    }
+
+    fun connectCastRoute(routeId: String) {
+        val selected = CastSupport.selectRoute(appContext, routeId)
+        if (selected) {
+            val routeName = CastSupport.discoveryState.value.routes
+                .firstOrNull { it.id == routeId }?.name ?: "Smart TV"
+            manualCastPreview = true
+            val current = _uiState.value.currentVideo
+            if (current != null) {
+                _uiState.update {
+                    it.copy(
+                        isCastingRemote = true,
+                        castDeviceName = routeName,
+                        isPlayerExpanded = true
+                    )
+                }
+            } else {
+                val fallback = playFirstAvailableOrFallback()
+                _uiState.update { it.copy(castDeviceName = routeName) }
+                playVideo(fallback, expandPlayer = true, preserveCastRemote = true)
+            }
+        }
+    }
+
+    fun disconnectCastRoute() {
+        CastSupport.disconnectActiveRoute(appContext)
+        manualCastPreview = false
+        _uiState.update {
+            it.copy(
+                isCastingRemote = false,
+                castDeviceName = "Smart TV"
+            )
+        }
+    }
+
+    fun openSystemCastSettings() {
+        CastSupport.openSystemCastSettings(appContext)
     }
 
     fun openTvRemotePreview() {
@@ -761,6 +898,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun acceptResumePrompt() {
         val pos = _uiState.value.resumePromptPositionMs ?: return
+        optimisticSeekUntilElapsedMs = SystemClock.elapsedRealtime() + 900L
         if (_uiState.value.currentVideo?.isYouTube == true) {
             youtubeController.seekToMs(pos)
         } else {
@@ -785,6 +923,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun seekBy(deltaMs: Long) {
+        optimisticSeekUntilElapsedMs = SystemClock.elapsedRealtime() + 900L
         if (_uiState.value.currentVideo?.isYouTube == true) {
             val dur = _uiState.value.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
             val target = (_uiState.value.currentPositionMs + deltaMs).coerceIn(0L, dur)
@@ -802,6 +941,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun seekTo(positionMs: Long) {
+        optimisticSeekUntilElapsedMs = SystemClock.elapsedRealtime() + 900L
         if (_uiState.value.currentVideo?.isYouTube == true) {
             val target = positionMs.coerceAtLeast(0L)
             youtubeController.seekToMs(target)
@@ -1194,6 +1334,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         positionTickerJob?.cancel()
         sleepTimerJob?.cancel()
         trailerFetchJob?.cancel()
+        searchDebounceJob?.cancel()
+        suggestionDebounceJob?.cancel()
+        CastSupport.stopRouteDiscovery(appContext)
         activeController?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()

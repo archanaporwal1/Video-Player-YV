@@ -28,6 +28,7 @@ class UserPreferencesRepository(private val context: Context) {
         val SUB_BG_OPACITY = floatPreferencesKey("sub_bg_opacity")
         val SUB_SYNC_OFFSET = longPreferencesKey("sub_sync_offset")
         val HAS_SEEDED_QUEUE = booleanPreferencesKey("has_seeded_queue")
+        val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
     }
 
     val hasSeededQueue: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -57,8 +58,45 @@ class UserPreferencesRepository(private val context: Context) {
         )
     }
 
+    val recentSearches: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        prefs[Keys.RECENT_SEARCHES]
+            ?.split("\n")
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
+    }
+
     suspend fun setHasSeededQueue(seeded: Boolean) {
         context.dataStore.edit { it[Keys.HAS_SEEDED_QUEUE] = seeded }
+    }
+
+    suspend fun addRecentSearch(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_SEARCHES]
+                ?.split("\n")
+                ?.map { it.trim() }
+                ?.filter { it.isNotBlank() && !it.equals(clean, ignoreCase = true) }
+                ?: emptyList()
+            val updated = (listOf(clean) + current).take(8)
+            prefs[Keys.RECENT_SEARCHES] = updated.joinToString("\n")
+        }
+    }
+
+    suspend fun removeRecentSearch(query: String) {
+        context.dataStore.edit { prefs ->
+            val updated = prefs[Keys.RECENT_SEARCHES]
+                ?.split("\n")
+                ?.map { it.trim() }
+                ?.filter { it.isNotBlank() && !it.equals(query.trim(), ignoreCase = true) }
+                ?: emptyList()
+            prefs[Keys.RECENT_SEARCHES] = updated.joinToString("\n")
+        }
+    }
+
+    suspend fun clearRecentSearches() {
+        context.dataStore.edit { it.remove(Keys.RECENT_SEARCHES) }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

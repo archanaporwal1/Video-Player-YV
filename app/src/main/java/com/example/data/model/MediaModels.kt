@@ -34,6 +34,12 @@ enum class TrailerCategory(val label: String, val searchQuery: String, val chann
     NETFLIX("Netflix Films", "Netflix official movie trailer", "UCWOA1ZGywLbqmigxE4Qlvuw")
 }
 
+enum class SearchScope(val label: String) {
+    ALL_VIDEOS("All Videos"),
+    TRAILERS("Trailers"),
+    FULL_AND_MOVIES("Movies & Full")
+}
+
 fun extractYouTubeVideoId(input: String): String? {
     val trimmed = input.trim()
     if (trimmed.isBlank()) return null

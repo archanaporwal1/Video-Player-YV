@@ -3,8 +3,10 @@ package com.example
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.DirectStreamPresets
 import com.example.data.model.RepeatModeOption
+import com.example.data.model.SearchScope
 import com.example.data.model.TrailerCategory
 import com.example.data.model.extractYouTubeVideoId
+import com.example.media.CastDiscoveryState
 import com.example.media.SubtitleParser
 import com.example.ui.player.formatDurationMs
 import com.example.ui.screens.formatBytes
@@ -57,7 +59,12 @@ class YourViewPlayerTest {
         assertTrue(DirectStreamPresets.items.any { it.isHls })
         assertTrue(DirectStreamPresets.items.any { !it.isHls })
         assertTrue(TrailerCategory.entries.size >= 6)
+        assertEquals(3, SearchScope.entries.size)
+        assertEquals("All Videos", SearchScope.ALL_VIDEOS.label)
         assertEquals("abc123XYZ00", extractYouTubeVideoId("https://www.youtube.com/watch?v=abc123XYZ00"))
+        val defaultDiscovery = CastDiscoveryState()
+        assertTrue(defaultDiscovery.routes.isEmpty())
+        assertNull(defaultDiscovery.activeDeviceName)
     }
 
     @Test

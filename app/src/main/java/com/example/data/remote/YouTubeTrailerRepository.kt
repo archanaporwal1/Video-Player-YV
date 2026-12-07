@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import android.util.Log
 import android.util.Xml
+import com.example.data.model.SearchScope
 import com.example.data.model.TrailerCategory
 import com.example.data.model.VideoItem
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,8 @@ import java.util.concurrent.ConcurrentHashMap
 class YouTubeTrailerRepository {
 
     private val categoryCache = ConcurrentHashMap<TrailerCategory, List<VideoItem>>()
+    private val searchCache = ConcurrentHashMap<String, List<VideoItem>>()
+    private val suggestionCache = ConcurrentHashMap<String, List<String>>()
 
     suspend fun getTrailersForCategory(
         category: TrailerCategory,
@@ -67,35 +70,84 @@ class YouTubeTrailerRepository {
         Result.failure(err)
     }
 
-    suspend fun searchTrailers(rawQuery: String): Result<List<VideoItem>> = withContext(Dispatchers.IO) {
+    suspend fun fetchAutocompleteSuggestions(rawQuery: String): List<String> = withContext(Dispatchers.IO) {
+        val clean = rawQuery.trim()
+        if (clean.length < 2) return@withContext emptyList()
+        val key = clean.lowercase()
+        suggestionCache[key]?.let { return@withContext it }
+
+        return@withContext runCatching {
+            val encoded = URLEncoder.encode(clean, "UTF-8")
+            val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=$encoded"
+            val body = httpGet(url, useDesktopAgent = false, connectTimeoutMs = 3_000, readTimeoutMs = 4_000)
+            val root = JSONArray(body)
+            val arr = root.optJSONArray(1) ?: return@runCatching emptyList()
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i).trim()
+                    if (item.isNotBlank() && !item.equals(clean, ignoreCase = true)) {
+                        add(item)
+                    }
+                    if (size >= 6) break
+                }
+            }
+            if (list.isNotEmpty()) suggestionCache[key] = list
+            list
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun searchTrailers(
+        rawQuery: String,
+        scope: SearchScope = SearchScope.ALL_VIDEOS
+    ): Result<List<VideoItem>> = withContext(Dispatchers.IO) {
         val clean = rawQuery.trim()
         if (clean.isBlank()) {
             return@withContext getTrailersForCategory(TrailerCategory.TRENDING)
         }
-        val effectiveQuery = if (
-            clean.contains("trailer", ignoreCase = true) ||
-            clean.contains("teaser", ignoreCase = true)
-        ) {
-            clean
-        } else {
-            "$clean official movie trailer"
+        val cacheKey = "${scope.name}:${clean.lowercase()}"
+        searchCache[cacheKey]?.let { cached ->
+            if (cached.isNotEmpty()) return@withContext Result.success(cached)
+        }
+
+        val effectiveQuery = when (scope) {
+            SearchScope.TRAILERS -> {
+                if (clean.contains("trailer", ignoreCase = true) ||
+                    clean.contains("teaser", ignoreCase = true)
+                ) clean else "$clean official movie trailer"
+            }
+            SearchScope.FULL_AND_MOVIES -> {
+                if (clean.contains("movie", ignoreCase = true) ||
+                    clean.contains("film", ignoreCase = true) ||
+                    clean.contains("full", ignoreCase = true)
+                ) clean else "$clean full movie"
+            }
+            SearchScope.ALL_VIDEOS -> clean
         }
 
         return@withContext runCatching {
-            val results = fetchYouTubeSearchResults(
+            val rawResults = fetchYouTubeSearchResults(
                 query = effectiveQuery,
-                categoryLabel = "YouTube Search"
+                categoryLabel = when (scope) {
+                    SearchScope.TRAILERS -> "Trailer Search"
+                    SearchScope.FULL_AND_MOVIES -> "Movies & Full"
+                    SearchScope.ALL_VIDEOS -> "YouTube Video"
+                },
+                prioritizeTrailers = scope == SearchScope.TRAILERS,
+                prioritizeLongForm = scope == SearchScope.FULL_AND_MOVIES
             )
-            if (results.isEmpty()) {
-                throw IllegalStateException("No trailers found for \"$clean\". Try another movie title.")
+            if (rawResults.isEmpty()) {
+                throw IllegalStateException("No videos found for \"$clean\". Try another title.")
             }
-            results
+            searchCache[cacheKey] = rawResults
+            rawResults
         }
     }
 
     private fun fetchYouTubeSearchResults(
         query: String,
-        categoryLabel: String
+        categoryLabel: String,
+        prioritizeTrailers: Boolean = true,
+        prioritizeLongForm: Boolean = false
     ): List<VideoItem> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         // sp=EgIQAQ%3D%3D restricts YouTube results strictly to playable Videos (excludes channels/playlists)
@@ -129,21 +181,40 @@ class YouTubeTrailerRepository {
                 if (seenIds.add(parsed.youtubeVideoId.orEmpty())) {
                     collected.add(parsed)
                 }
-                if (collected.size >= 20) break
+                if (collected.size >= 24) break
             }
-            if (collected.size >= 20) break
+            if (collected.size >= 24) break
         }
 
-        // Prioritize entries that look like official trailers/teasers while keeping all valid hits
-        val sorted = collected.sortedByDescending { item ->
-            val t = item.title.lowercase()
-            var score = 0
-            if ("trailer" in t) score += 3
-            if ("official" in t) score += 2
-            if ("teaser" in t) score += 1
-            score
+        return when {
+            prioritizeLongForm -> collected.sortedByDescending { item ->
+                val secs = parseDurationSeconds(item.durationLabel)
+                val t = item.title.lowercase()
+                var score = 0
+                if (secs >= 20 * 60) score += 5 else if (secs >= 5 * 60) score += 2
+                if ("full movie" in t || "full film" in t) score += 4
+                if ("official" in t) score += 1
+                score
+            }
+            prioritizeTrailers -> collected.sortedByDescending { item ->
+                val t = item.title.lowercase()
+                var score = 0
+                if ("trailer" in t) score += 3
+                if ("official" in t) score += 2
+                if ("teaser" in t) score += 1
+                score
+            }
+            else -> collected
         }
-        return sorted
+    }
+
+    private fun parseDurationSeconds(label: String): Int {
+        val parts = label.split(":").mapNotNull { it.trim().toIntOrNull() }
+        return when (parts.size) {
+            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            2 -> parts[0] * 60 + parts[1]
+            else -> 0
+        }
     }
 
     private fun parseVideoRenderer(renderer: JSONObject, categoryLabel: String): VideoItem? {
@@ -350,11 +421,16 @@ class YouTubeTrailerRepository {
         }
     }
 
-    private fun httpGet(url: String, useDesktopAgent: Boolean): String {
+    private fun httpGet(
+        url: String,
+        useDesktopAgent: Boolean,
+        connectTimeoutMs: Int = 6_000,
+        readTimeoutMs: Int = 8_000
+    ): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 6_000
-            readTimeout = 8_000
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
             instanceFollowRedirects = true
             setRequestProperty(
                 "User-Agent",

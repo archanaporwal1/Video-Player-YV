@@ -34,6 +34,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.model.AspectRatioMode
 import kotlin.math.max
 
+private const val APP_EMBED_ORIGIN = "https://in.videoplayer.yourview"
+private const val MOBILE_CHROME_UA =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
 class YouTubePlayerController {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var webView: WebView? = null
@@ -164,11 +168,11 @@ fun YouTubePlayerView(
             @JavascriptInterface
             fun onPlayerError(code: Int) {
                 val msg = when (code) {
-                    2 -> "Invalid YouTube trailer ID."
+                    2 -> "Invalid YouTube video ID."
                     5 -> "HTML5 playback error in embedded player."
-                    100 -> "This trailer is unavailable or removed."
-                    101, 150, 153 -> "This studio restricts in-app embedding. Tap Watch in YouTube below."
-                    else -> "YouTube trailer playback error (code $code)."
+                    100 -> "This video is unavailable or removed."
+                    101, 150, 152, 153 -> "This channel restricts in-app playback. Try Next Video or open it directly in YouTube."
+                    else -> "YouTube playback error (code $code)."
                 }
                 mainHandler.post {
                     currentOnError(code, msg)
@@ -241,6 +245,7 @@ fun YouTubePlayerView(
                         settings.mediaPlaybackRequiresUserGesture = false
                         settings.loadWithOverviewMode = true
                         settings.useWideViewPort = true
+                        settings.userAgentString = MOBILE_CHROME_UA
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
 
                         runCatching {
@@ -272,12 +277,13 @@ fun YouTubePlayerView(
                         loadedVideoRef[0] = videoId
                         controller.loadVideo(videoId, startPositionMs)
 
+                        // App domain origin & historyUrl ensure YouTube receives valid Referer + Origin headers (fixes Error 152/153)
                         loadDataWithBaseURL(
-                            "https://www.youtube.com",
+                            APP_EMBED_ORIGIN,
                             initialHtml,
                             "text/html",
                             "utf-8",
-                            null
+                            APP_EMBED_ORIGIN
                         )
                         webViewRef = this
                     }
@@ -311,6 +317,7 @@ private fun buildYouTubeIframeHtml(): String = """
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <style>
   html, body {
     margin: 0;
@@ -326,6 +333,7 @@ private fun buildYouTubeIframeHtml(): String = """
     left: 0;
     width: 100%;
     height: 100%;
+    border: 0;
   }
 </style>
 </head>
@@ -333,15 +341,31 @@ private fun buildYouTubeIframeHtml(): String = """
 <div id="player"></div>
 <script src="https://www.youtube.com/iframe_api"></script>
 <script>
+  var APP_ORIGIN = '$APP_EMBED_ORIGIN';
   var ytPlayer = null;
   var progressTimer = null;
   var pendingVideoId = null;
   var pendingStartSec = 0;
+  var fallbackAttemptedForVideo = null;
+  var currentHost = 'https://www.youtube.com';
 
-  function onYouTubeIframeAPIReady() {
+  function createPlayer(hostUrl) {
+    currentHost = hostUrl;
+    var container = document.getElementById('player');
+    if (ytPlayer && typeof ytPlayer.destroy === 'function') {
+      try { ytPlayer.destroy(); } catch (e) {}
+      ytPlayer = null;
+    }
+    if (!container) {
+      var div = document.createElement('div');
+      div.id = 'player';
+      document.body.appendChild(div);
+    }
+
     ytPlayer = new YT.Player('player', {
       width: '100%',
       height: '100%',
+      host: hostUrl,
       videoId: pendingVideoId || '',
       playerVars: {
         autoplay: 1,
@@ -354,10 +378,17 @@ private fun buildYouTubeIframeHtml(): String = """
         iv_load_policy: 3,
         cc_load_policy: 1,
         enablejsapi: 1,
-        origin: 'https://www.youtube.com'
+        origin: APP_ORIGIN,
+        widget_referrer: APP_ORIGIN
       },
       events: {
         onReady: function(event) {
+          try {
+            var iframeEl = event.target.getIframe();
+            if (iframeEl) {
+              iframeEl.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+            }
+          } catch (e) {}
           if (pendingVideoId) {
             event.target.loadVideoById({ videoId: pendingVideoId, startSeconds: pendingStartSec || 0 });
           }
@@ -369,10 +400,25 @@ private fun buildYouTubeIframeHtml(): String = """
           emitProgressNow();
         },
         onError: function(event) {
-          if (window.YVBridge) window.YVBridge.onPlayerError(event.data);
+          var code = event.data;
+          if ((code === 152 || code === 153 || code === 150 || code === 101) &&
+              pendingVideoId &&
+              fallbackAttemptedForVideo !== pendingVideoId) {
+            fallbackAttemptedForVideo = pendingVideoId;
+            var nextHost = (currentHost === 'https://www.youtube.com')
+              ? 'https://www.youtube-nocookie.com'
+              : 'https://www.youtube.com';
+            createPlayer(nextHost);
+            return;
+          }
+          if (window.YVBridge) window.YVBridge.onPlayerError(code);
         }
       }
     });
+  }
+
+  function onYouTubeIframeAPIReady() {
+    createPlayer('https://www.youtube.com');
   }
 
   function emitProgressNow() {
@@ -393,8 +439,11 @@ private fun buildYouTubeIframeHtml(): String = """
   window.yvLoadVideo = function(videoId, startSec) {
     pendingVideoId = videoId;
     pendingStartSec = startSec || 0;
+    fallbackAttemptedForVideo = null;
     if (ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
       ytPlayer.loadVideoById({ videoId: videoId, startSeconds: pendingStartSec });
+    } else if (typeof YT !== 'undefined' && YT.Player) {
+      createPlayer('https://www.youtube.com');
     }
   };
 

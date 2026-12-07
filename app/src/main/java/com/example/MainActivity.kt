@@ -47,6 +47,8 @@ class MainActivity : ComponentActivity() {
             val subtitleStyle by playerViewModel.subtitleStyle.collectAsStateWithLifecycle()
             val queue by playerViewModel.queue.collectAsStateWithLifecycle()
             val watchHistory by playerViewModel.watchHistory.collectAsStateWithLifecycle()
+            val recentSearches by playerViewModel.recentSearches.collectAsStateWithLifecycle()
+            val castDiscoveryState by playerViewModel.castDiscoveryState.collectAsStateWithLifecycle()
             val downloads by playerViewModel.downloads.collectAsStateWithLifecycle()
             val totalCacheBytes by playerViewModel.totalCacheBytes.collectAsStateWithLifecycle()
             val autoPlayNext by playerViewModel.autoPlayNext.collectAsStateWithLifecycle()
@@ -134,13 +136,19 @@ class MainActivity : ComponentActivity() {
                     subtitleStyle = subtitleStyle,
                     queue = queue,
                     watchHistory = watchHistory,
+                    recentSearches = recentSearches,
+                    castDiscoveryState = castDiscoveryState,
                     downloads = downloads,
                     totalCacheBytes = totalCacheBytes,
                     autoPlayNext = autoPlayNext,
                     repeatMode = repeatMode,
                     onSelectTrailerCategory = { playerViewModel.selectTrailerCategory(it) },
+                    onSelectSearchScope = { playerViewModel.selectSearchScope(it) },
                     onTrailerSearchQueryChange = { playerViewModel.updateTrailerSearchQuery(it) },
                     onTrailerSearchSubmit = { playerViewModel.searchYouTubeTrailers() },
+                    onSelectSuggestionOrRecent = { playerViewModel.applySearchSuggestion(it) },
+                    onRemoveRecentSearch = { playerViewModel.removeRecentSearch(it) },
+                    onClearRecentSearches = { playerViewModel.clearRecentSearches() },
                     onRefreshTrailers = { playerViewModel.refreshTrailers() },
                     onOpenExternalUrl = { url ->
                         runCatching {
@@ -150,6 +158,11 @@ class MainActivity : ComponentActivity() {
                     onPlayFallbackVideo = {
                         playerViewModel.openTvRemotePreview()
                     },
+                    onStartCastDiscovery = { playerViewModel.startCastDiscovery() },
+                    onStopCastDiscovery = { playerViewModel.stopCastDiscovery() },
+                    onConnectCastRoute = { playerViewModel.connectCastRoute(it) },
+                    onDisconnectCastRoute = { playerViewModel.disconnectCastRoute() },
+                    onOpenSystemCastSettings = { playerViewModel.openSystemCastSettings() },
                     onPlayVideo = { video, resumeMs ->
                         playerViewModel.playVideo(video, expandPlayer = true, autoResumeMs = resumeMs)
                     },

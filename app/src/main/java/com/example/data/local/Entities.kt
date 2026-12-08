@@ -27,3 +27,13 @@ data class QueueItemEntity(
     val category: String = "Stream",
     val sortOrder: Int = 0
 )
+
+@Entity(tableName = "local_videos")
+data class LocalVideoEntity(
+    @PrimaryKey val url: String,
+    val title: String,
+    val mimeType: String? = null,
+    val durationLabel: String = "",
+    val sizeBytes: Long = 0L,
+    val addedAt: Long = System.currentTimeMillis()
+)

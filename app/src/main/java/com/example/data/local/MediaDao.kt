@@ -37,4 +37,16 @@ interface MediaDao {
 
     @Query("DELETE FROM queue_items")
     suspend fun clearQueue()
+
+    @Query("SELECT * FROM local_videos ORDER BY addedAt DESC")
+    fun observeLocalVideos(): Flow<List<LocalVideoEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLocalVideo(video: LocalVideoEntity)
+
+    @Query("DELETE FROM local_videos WHERE url = :url")
+    suspend fun deleteLocalVideo(url: String)
+
+    @Query("DELETE FROM local_videos")
+    suspend fun clearLocalVideos()
 }

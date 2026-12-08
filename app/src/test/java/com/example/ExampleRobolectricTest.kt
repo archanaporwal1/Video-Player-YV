@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
+import com.example.data.local.LocalVideoEntity
 import com.example.data.local.MediaRepository
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.model.DirectStreamPresets
@@ -97,6 +98,19 @@ class ExampleRobolectricTest {
         val q = repo.queue.first()
         assertEquals(2, q.size)
         assertEquals(sample.url, q.first().url)
+
+        val localSample = LocalVideoEntity(
+            url = "content://media/external/video/media/42",
+            title = "vacation_4k.mp4",
+            mimeType = "video/mp4",
+            durationLabel = "02:15",
+            sizeBytes = 12_582_912L
+        )
+        repo.saveLocalVideo(localSample)
+        val savedLocal = repo.localVideos.first()
+        assertTrue(savedLocal.any { it.url == localSample.url && it.title == "vacation_4k.mp4" })
+        repo.deleteLocalVideo(localSample.url)
+        assertTrue(repo.localVideos.first().none { it.url == localSample.url })
     }
 
     @Test
@@ -115,20 +129,27 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `main activity launches and navigates across library queue settings and dialogs`() {
+    fun `main activity launches and navigates across online offline queue and settings tabs`() {
         composeRule.waitForIdle()
 
-        // Top bar branding & Library quick actions + YouTube trailer controls
+        // Verify 4 top-level tabs exist
+        composeRule.onNodeWithTag("nav_online").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_offline").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_queue").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_settings").assertIsDisplayed()
+
+        // Online Mode tab: branding, status banner, Stream URL, Connect TV, YouTube search
         composeRule.onNodeWithText("Video Player-YV").assertIsDisplayed()
+        composeRule.onNodeWithTag("online_status_banner").assertIsDisplayed()
         composeRule.onNodeWithTag("open_url_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("pick_local_video_button").assertIsDisplayed()
         composeRule.onNodeWithTag("how_to_connect_tv_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_lazy_column").performScrollToNode(hasTestTag("trailer_search_input"))
+        composeRule.onNodeWithTag("online_lazy_column").performScrollToNode(hasTestTag("trailer_search_input"))
         composeRule.onNodeWithTag("trailer_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("online_lazy_column").performScrollToNode(hasTestTag("category_chip_TRENDING"))
         composeRule.onNodeWithTag("category_chip_TRENDING").assertIsDisplayed()
 
-        // Open Stream URL dialog (scroll back up to Quick-Action strip)
-        composeRule.onNodeWithTag("library_lazy_column").performScrollToNode(hasTestTag("open_url_button"))
+        // Open Stream URL dialog (scroll back up to Online banner)
+        composeRule.onNodeWithTag("online_lazy_column").performScrollToNode(hasTestTag("open_url_button"))
         composeRule.onNodeWithTag("open_url_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Open Stream or YouTube URL").assertIsDisplayed()
@@ -136,16 +157,23 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithText("Cancel").performClick()
         composeRule.waitForIdle()
 
-        // Switch to Queue tab & sub-sections
+        // Switch to dedicated Offline Mode tab (Local Storage & Cached Streams)
+        composeRule.onNodeWithTag("nav_offline").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offline_storage_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("pick_local_video_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("browse_device_files_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("offline_lazy_column").performScrollToNode(hasTestTag("clear_local_videos_button").or(androidx.compose.ui.test.hasText("Offline Media Cache")))
+        composeRule.onNodeWithText("Offline Media Cache").assertIsDisplayed()
+
+        // Switch to Queue tab & sub-sections (Up Next / History)
         composeRule.onNodeWithTag("nav_queue").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Auto-Play Next").assertIsDisplayed()
         composeRule.onNodeWithTag("repeat_mode_chip").performClick()
         composeRule.onNodeWithTag("section_tab_1").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("section_tab_2").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Offline Media Cache").assertIsDisplayed()
+        composeRule.onNodeWithTag("history_list").assertIsDisplayed()
 
         // Switch to Settings tab & open Subtitle customization sheet
         composeRule.onNodeWithTag("nav_settings").performClick()
@@ -212,8 +240,8 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("player_back_button").performClick()
         composeRule.waitForIdle()
 
-        // Scroll to Library search & verify SearchScope chips sit cleanly above MiniPlayer
-        composeRule.onNodeWithTag("library_lazy_column").performScrollToNode(hasTestTag("search_scope_ALL_VIDEOS"))
+        // Scroll to Online search & verify SearchScope chips sit cleanly above MiniPlayer
+        composeRule.onNodeWithTag("online_lazy_column").performScrollToNode(hasTestTag("search_scope_ALL_VIDEOS"))
         composeRule.onNodeWithTag("search_scope_ALL_VIDEOS").assertIsDisplayed()
         composeRule.onNodeWithTag("search_scope_TRAILERS").performClick()
         composeRule.onNodeWithTag("search_scope_FULL_AND_MOVIES").performClick()

@@ -43,8 +43,10 @@ class MainActivity : ComponentActivity() {
             val player by playerViewModel.playerFlow.collectAsStateWithLifecycle()
             val deviceInfo by playerViewModel.deviceInfoFlow.collectAsStateWithLifecycle()
             val uiState by playerViewModel.uiState.collectAsStateWithLifecycle()
+            val isOnline by playerViewModel.isOnline.collectAsStateWithLifecycle()
             val trailerFeed by playerViewModel.trailerFeed.collectAsStateWithLifecycle()
             val subtitleStyle by playerViewModel.subtitleStyle.collectAsStateWithLifecycle()
+            val localVideos by playerViewModel.localVideos.collectAsStateWithLifecycle()
             val queue by playerViewModel.queue.collectAsStateWithLifecycle()
             val watchHistory by playerViewModel.watchHistory.collectAsStateWithLifecycle()
             val recentSearches by playerViewModel.recentSearches.collectAsStateWithLifecycle()
@@ -54,18 +56,37 @@ class MainActivity : ComponentActivity() {
             val autoPlayNext by playerViewModel.autoPlayNext.collectAsStateWithLifecycle()
             val repeatMode by playerViewModel.repeatMode.collectAsStateWithLifecycle()
 
-            // Zero-permission Photo Picker for local videos (Play & Queue)
+            // Zero-permission Photo Picker for local videos (Offline Mode)
             val pickLocalVideoLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.PickVisualMedia()
-            ) { uri ->
-                if (uri != null) {
-                    runCatching {
-                        contentResolver.takePersistableUriPermission(
-                            uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        )
+                contract = ActivityResultContracts.PickMultipleVisualMedia()
+            ) { uris ->
+                if (uris.isNotEmpty()) {
+                    uris.forEach { uri ->
+                        runCatching {
+                            contentResolver.takePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        }
                     }
-                    playerViewModel.openLocalVideoUri(uri)
+                    playerViewModel.addLocalVideosFromUris(uris, autoPlayIfSingle = true)
+                }
+            }
+
+            // Storage Access Framework document picker for Downloads / SD card video files
+            val browseDeviceFilesLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenMultipleDocuments()
+            ) { uris ->
+                if (uris.isNotEmpty()) {
+                    uris.forEach { uri ->
+                        runCatching {
+                            contentResolver.takePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        }
+                    }
+                    playerViewModel.addLocalVideosFromUris(uris, autoPlayIfSingle = true)
                 }
             }
 
@@ -131,9 +152,11 @@ class MainActivity : ComponentActivity() {
                     youtubeStartMs = playerViewModel.getPendingYouTubeStartMs(),
                     deviceInfo = deviceInfo,
                     uiState = uiState,
+                    isOnline = isOnline,
                     trailerFeed = trailerFeed,
                     themeMode = themeMode,
                     subtitleStyle = subtitleStyle,
+                    localVideos = localVideos,
                     queue = queue,
                     watchHistory = watchHistory,
                     recentSearches = recentSearches,
@@ -173,6 +196,21 @@ class MainActivity : ComponentActivity() {
                         pickLocalVideoLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                         )
+                    },
+                    onBrowseDeviceFiles = {
+                        browseDeviceFilesLauncher.launch(arrayOf("video/*"))
+                    },
+                    onPlayLocalVideo = { entity, resumeMs ->
+                        playerViewModel.playLocalVideoEntity(entity, autoResumeMs = resumeMs)
+                    },
+                    onAddLocalEntityToQueue = { entity ->
+                        playerViewModel.addLocalEntityToQueue(entity)
+                    },
+                    onRemoveLocalVideo = { url ->
+                        playerViewModel.removeLocalVideo(url)
+                    },
+                    onClearLocalVideos = {
+                        playerViewModel.clearLocalVideos()
                     },
                     onAddLocalToQueue = {
                         addQueueVideoLauncher.launch(

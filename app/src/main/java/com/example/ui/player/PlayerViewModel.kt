@@ -4,6 +4,10 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.media.AudioManager
+import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.OpenableColumns
@@ -32,6 +36,7 @@ import androidx.media3.session.SessionToken
 import com.example.cache.CacheHolder
 import com.example.cache.DownloadSnapshot
 import com.example.data.local.AppDatabase
+import com.example.data.local.LocalVideoEntity
 import com.example.data.local.MediaRepository
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.WatchHistoryEntity
@@ -166,12 +171,38 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val watchHistory: StateFlow<List<WatchHistoryEntity>> = repository.watchHistory.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
+    private val connectivityManager =
+        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val _isOnline = MutableStateFlow(checkNetworkOnline())
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    val localVideos: StateFlow<List<LocalVideoEntity>> = repository.localVideos.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+    )
     val recentSearches: StateFlow<List<String>> = prefsRepo.recentSearches.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
     val castDiscoveryState: StateFlow<CastDiscoveryState> = CastSupport.discoveryState
     val downloads: StateFlow<Map<String, DownloadSnapshot>> = CacheHolder.downloads
     val totalCacheBytes: StateFlow<Long> = CacheHolder.totalCacheBytes
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            val wasOffline = !_isOnline.value
+            _isOnline.value = true
+            if (wasOffline && _trailerFeed.value.trailers.isEmpty()) {
+                refreshTrailers()
+            }
+        }
+
+        override fun onLost(network: Network) {
+            _isOnline.value = checkNetworkOnline()
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            _isOnline.value = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+    }
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var activeController: MediaController? = null
@@ -296,6 +327,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
+        registerConnectivityObserver()
         connectToService()
         startPositionTicker()
         loadTrailersForCategory(TrailerCategory.TRENDING)
@@ -852,10 +884,65 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             title = name,
             url = uri.toString(),
             isLocalFile = true,
-            category = "Local File",
+            artworkUrl = uri.toString(),
+            category = "Local Storage",
             isHls = false
         )
         playVideo(item, expandPlayer = true)
+        viewModelScope.launch {
+            repository.saveLocalVideo(buildLocalVideoEntity(uri))
+        }
+    }
+
+    fun addLocalVideosFromUris(uris: List<Uri>, autoPlayIfSingle: Boolean = false) {
+        if (uris.isEmpty()) return
+        if (autoPlayIfSingle && uris.size == 1) {
+            openLocalVideoUri(uris.first())
+            return
+        }
+        viewModelScope.launch {
+            uris.forEach { uri ->
+                repository.saveLocalVideo(buildLocalVideoEntity(uri))
+            }
+        }
+    }
+
+    fun playLocalVideoEntity(entity: LocalVideoEntity, autoResumeMs: Long? = null) {
+        val item = VideoItem(
+            id = "local_${entity.url.hashCode()}",
+            title = entity.title,
+            url = entity.url,
+            isLocalFile = true,
+            mimeType = entity.mimeType,
+            artworkUrl = entity.url,
+            durationLabel = entity.durationLabel,
+            category = "Local Storage",
+            isHls = false
+        )
+        playVideo(item, expandPlayer = true, autoResumeMs = autoResumeMs)
+    }
+
+    fun addLocalEntityToQueue(entity: LocalVideoEntity) {
+        val item = VideoItem(
+            id = "local_${entity.url.hashCode()}_${System.currentTimeMillis()}",
+            title = entity.title,
+            url = entity.url,
+            isLocalFile = true,
+            mimeType = entity.mimeType,
+            artworkUrl = entity.url,
+            durationLabel = entity.durationLabel,
+            category = "Local Storage",
+            isHls = false
+        )
+        addToQueue(item)
+    }
+
+    fun removeLocalVideo(url: String) {
+        viewModelScope.launch { repository.deleteLocalVideo(url) }
+    }
+
+    fun clearLocalVideos() {
+        viewModelScope.launch { repository.clearLocalVideos() }
     }
 
     fun addLocalVideoToQueue(uri: Uri) {
@@ -865,10 +952,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             title = name,
             url = uri.toString(),
             isLocalFile = true,
-            category = "Local File",
+            artworkUrl = uri.toString(),
+            category = "Local Storage",
             isHls = false
         )
         addToQueue(item)
+        viewModelScope.launch {
+            repository.saveLocalVideo(buildLocalVideoEntity(uri))
+        }
     }
 
     fun addToQueue(video: VideoItem) {
@@ -1207,6 +1298,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun syncOnAppResume() {
+        _isOnline.value = checkNetworkOnline()
         if (_uiState.value.currentVideo?.isYouTube != true) {
             syncPlayerSnapshot()
         }
@@ -1329,6 +1421,59 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }.getOrNull() ?: uri.lastPathSegment
     }
 
+    private suspend fun buildLocalVideoEntity(uri: Uri): LocalVideoEntity = withContext(Dispatchers.IO) {
+        var displayName: String? = null
+        var sizeBytes = 0L
+        runCatching {
+            appContext.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0) displayName = cursor.getString(nameIdx)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) sizeBytes = cursor.getLong(sizeIdx)
+                }
+            }
+        }
+        val title = displayName?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "Local Video" }
+            ?: "Local Video"
+        val mimeType = runCatching { appContext.contentResolver.getType(uri) }.getOrNull()
+        val durationLabel = runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(appContext, uri)
+                val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                if (durMs > 0L) formatDurationMs(durMs) else ""
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }.getOrDefault("")
+
+        LocalVideoEntity(
+            url = uri.toString(),
+            title = title,
+            mimeType = mimeType,
+            durationLabel = durationLabel,
+            sizeBytes = sizeBytes,
+            addedAt = System.currentTimeMillis()
+        )
+    }
+
+    private fun checkNetworkOnline(): Boolean {
+        val cm = connectivityManager ?: return true
+        return runCatching {
+            val network = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrElse { true }
+    }
+
+    private fun registerConnectivityObserver() {
+        runCatching {
+            connectivityManager?.registerDefaultNetworkCallback(networkCallback)
+        }
+    }
+
     override fun onCleared() {
         saveCurrentProgressNow()
         positionTickerJob?.cancel()
@@ -1336,6 +1481,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         trailerFetchJob?.cancel()
         searchDebounceJob?.cancel()
         suggestionDebounceJob?.cancel()
+        runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
         CastSupport.stopRouteDiscovery(appContext)
         activeController?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }

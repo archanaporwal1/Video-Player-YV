@@ -23,6 +23,8 @@ class MediaRepository(private val dao: MediaDao) {
         }
     }
 
+    val localVideos: Flow<List<LocalVideoEntity>> = dao.observeLocalVideos()
+
     suspend fun savePlaybackProgress(
         video: VideoItem,
         positionMs: Long,
@@ -48,6 +50,15 @@ class MediaRepository(private val dao: MediaDao) {
     suspend fun deleteHistory(url: String) = dao.deleteHistory(url)
 
     suspend fun clearHistory() = dao.clearHistory()
+
+    suspend fun saveLocalVideo(video: LocalVideoEntity) {
+        if (video.url.isBlank()) return
+        dao.upsertLocalVideo(video)
+    }
+
+    suspend fun deleteLocalVideo(url: String) = dao.deleteLocalVideo(url)
+
+    suspend fun clearLocalVideos() = dao.clearLocalVideos()
 
     suspend fun addToQueue(video: VideoItem, order: Int) {
         dao.upsertQueueItem(

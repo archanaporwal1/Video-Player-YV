@@ -29,10 +29,11 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,6 +71,7 @@ import com.example.R
 import com.example.media.CastDiscoveryState
 import com.example.media.SafeCastRouteButton
 import com.example.cache.DownloadSnapshot
+import com.example.data.local.LocalVideoEntity
 import com.example.data.local.WatchHistoryEntity
 import com.example.data.model.RepeatModeOption
 import com.example.data.model.SearchScope
@@ -97,9 +99,11 @@ fun MainAppScaffold(
     youtubeStartMs: Long,
     deviceInfo: DeviceInfo?,
     uiState: PlayerUiState,
+    isOnline: Boolean,
     trailerFeed: TrailerFeedState,
     themeMode: ThemeMode,
     subtitleStyle: SubtitleStyleConfig,
+    localVideos: List<LocalVideoEntity>,
     queue: List<VideoItem>,
     watchHistory: List<WatchHistoryEntity>,
     recentSearches: List<String>,
@@ -126,6 +130,11 @@ fun MainAppScaffold(
     onPlayVideo: (VideoItem, Long?) -> Unit,
     onOpenCustomUrl: (String, String) -> Unit,
     onPickLocalVideo: () -> Unit,
+    onBrowseDeviceFiles: () -> Unit,
+    onPlayLocalVideo: (LocalVideoEntity, Long?) -> Unit,
+    onAddLocalEntityToQueue: (LocalVideoEntity) -> Unit,
+    onRemoveLocalVideo: (String) -> Unit,
+    onClearLocalVideos: () -> Unit,
     onAddLocalToQueue: () -> Unit,
     onLoadSubtitleFile: () -> Unit,
     onClearExternalSubtitle: () -> Unit,
@@ -178,7 +187,8 @@ fun MainAppScaffold(
     var showSpeedSleepSheet by remember { mutableStateOf(false) }
 
     val navItems = listOf(
-        Triple("Library", Icons.Rounded.VideoLibrary, "nav_library"),
+        Triple("Online", Icons.Rounded.Public, "nav_online"),
+        Triple("Offline", Icons.Rounded.OfflinePin, "nav_offline"),
         Triple("Queue", Icons.AutoMirrored.Rounded.QueueMusic, "nav_queue"),
         Triple("Settings", Icons.Rounded.Settings, "nav_settings")
     )
@@ -317,6 +327,7 @@ fun MainAppScaffold(
                         ) {
                             when (selectedTab) {
                                 0 -> LibraryScreen(
+                                    isOnline = isOnline,
                                     trailerFeed = trailerFeed,
                                     watchHistory = watchHistory,
                                     recentSearches = recentSearches,
@@ -333,14 +344,28 @@ fun MainAppScaffold(
                                     onAddToQueue = onAddToQueue,
                                     onOpenExternalUrl = onOpenExternalUrl,
                                     onOpenUrlDialog = { showOpenUrlDialog = true },
-                                    onPickLocalVideo = onPickLocalVideo,
-                                    onOpenTvGuide = { showTvGuideDialog = true }
+                                    onOpenTvGuide = { showTvGuideDialog = true },
+                                    onSwitchToOfflineTab = { selectedTab = 1 }
                                 )
-                                1 -> QueueAndOfflineScreen(
-                                    queue = queue,
+                                1 -> OfflineScreen(
+                                    localVideos = localVideos,
                                     watchHistory = watchHistory,
                                     downloads = downloads,
                                     totalCacheBytes = totalCacheBytes,
+                                    currentPlayingUrl = uiState.currentVideo?.url,
+                                    onPickLocalVideo = onPickLocalVideo,
+                                    onBrowseDeviceFiles = onBrowseDeviceFiles,
+                                    onPlayLocalVideo = onPlayLocalVideo,
+                                    onAddLocalEntityToQueue = onAddLocalEntityToQueue,
+                                    onRemoveLocalVideo = onRemoveLocalVideo,
+                                    onClearLocalVideos = onClearLocalVideos,
+                                    onPlayVideo = onPlayVideo,
+                                    onRemoveOfflineCache = onRemoveCache,
+                                    onClearAllOfflineCache = onClearAllCache
+                                )
+                                2 -> QueueAndOfflineScreen(
+                                    queue = queue,
+                                    watchHistory = watchHistory,
                                     currentPlayingUrl = uiState.currentVideo?.url,
                                     autoPlayNext = autoPlayNext,
                                     repeatMode = repeatMode,
@@ -351,9 +376,7 @@ fun MainAppScaffold(
                                     onClearQueue = onClearQueue,
                                     onAddLocalToQueue = onAddLocalToQueue,
                                     onDeleteHistoryItem = onDeleteHistoryItem,
-                                    onClearHistory = onClearHistory,
-                                    onRemoveOfflineCache = onRemoveCache,
-                                    onClearAllOfflineCache = onClearAllCache
+                                    onClearHistory = onClearHistory
                                 )
                                 else -> SettingsScreen(
                                     themeMode = themeMode,

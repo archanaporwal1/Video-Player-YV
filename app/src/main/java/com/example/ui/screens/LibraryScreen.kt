@@ -36,12 +36,14 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -78,6 +80,7 @@ import com.example.ui.player.formatDurationMs
 
 @Composable
 fun LibraryScreen(
+    isOnline: Boolean,
     trailerFeed: TrailerFeedState,
     watchHistory: List<WatchHistoryEntity>,
     recentSearches: List<String>,
@@ -94,8 +97,8 @@ fun LibraryScreen(
     onAddToQueue: (VideoItem) -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onOpenUrlDialog: () -> Unit,
-    onPickLocalVideo: () -> Unit,
     onOpenTvGuide: () -> Unit,
+    onSwitchToOfflineTab: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
@@ -106,37 +109,110 @@ fun LibraryScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .testTag("library_lazy_column"),
+            .testTag("online_lazy_column"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Quick-Action Source Strip (URL / Local File / Smart TV Guide)
-        item {
+        // Online Mode Connectivity Status & Internet Stream Actions
+        item(key = "online_status_header") {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
+                color = if (isOnline) {
+                    MaterialTheme.colorScheme.surface
+                } else {
+                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                },
                 tonalElevation = 2.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(
                         1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                        if (isOnline) {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        } else {
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
+                        },
                         RoundedCornerShape(20.dp)
                     )
+                    .testTag("online_status_banner")
             ) {
                 Column(
                     modifier = Modifier
                         .background(
                             Brush.linearGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                                    MaterialTheme.colorScheme.surface
-                                )
+                                colors = if (isOnline) {
+                                    listOf(
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                        MaterialTheme.colorScheme.surface
+                                    )
+                                } else {
+                                    listOf(
+                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
+                                    )
+                                }
                             )
                         )
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isOnline) {
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                            } else {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.18f)
+                            },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isOnline) Icons.Rounded.Wifi else Icons.Rounded.WifiOff,
+                                contentDescription = if (isOnline) "Connected to internet" else "No internet connection",
+                                tint = if (isOnline) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isOnline) "Online Mode • Internet Streaming" else "No Internet Connection",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isOnline) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                text = if (isOnline) {
+                                    "Stream YouTube trailers, movies, MP4/HLS links & Smart TV"
+                                } else {
+                                    "Switch to Offline Mode to play videos from local device storage"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isOnline) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+
+                    if (!isOnline) {
+                        Button(
+                            onClick = onSwitchToOfflineTab,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("switch_to_offline_button")
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Switch to Offline Mode")
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -151,33 +227,23 @@ fun LibraryScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Stream URL", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        FilledTonalButton(
-                            onClick = onPickLocalVideo,
+                        OutlinedButton(
+                            onClick = onOpenTvGuide,
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("pick_local_video_button")
+                                .testTag("how_to_connect_tv_button")
                         ) {
-                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Tv, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Local Video", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Connect TV", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                    }
-                    OutlinedButton(
-                        onClick = onOpenTvGuide,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("how_to_connect_tv_button")
-                    ) {
-                        Icon(Icons.Rounded.Tv, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("How to Connect Your Smart TV")
                     }
                 }
             }
         }
 
-        // Continue Watching Shelf
-        val resumable = watchHistory.filter { it.positionMs > 4_000L }
+        // Online Continue Watching Shelf (excludes local storage files)
+        val resumable = watchHistory.filter { !it.isLocalFile && it.positionMs > 4_000L }
         if (resumable.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -701,7 +767,7 @@ private fun SpotlightTrailerCard(
 }
 
 @Composable
-private fun ContinueWatchingCard(
+internal fun ContinueWatchingCard(
     entry: WatchHistoryEntity,
     onResume: () -> Unit
 ) {

@@ -21,15 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -55,13 +51,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.example.cache.DownloadSnapshot
 import com.example.data.local.WatchHistoryEntity
-import com.example.data.model.DirectStreamPresets
 import com.example.data.model.RepeatModeOption
 import com.example.data.model.VideoItem
 import com.example.ui.player.formatDurationMs
@@ -70,8 +63,6 @@ import com.example.ui.player.formatDurationMs
 fun QueueAndOfflineScreen(
     queue: List<VideoItem>,
     watchHistory: List<WatchHistoryEntity>,
-    downloads: Map<String, DownloadSnapshot>,
-    totalCacheBytes: Long,
     currentPlayingUrl: String?,
     autoPlayNext: Boolean,
     repeatMode: RepeatModeOption,
@@ -83,12 +74,10 @@ fun QueueAndOfflineScreen(
     onAddLocalToQueue: () -> Unit,
     onDeleteHistoryItem: (String) -> Unit,
     onClearHistory: () -> Unit,
-    onRemoveOfflineCache: (String) -> Unit,
-    onClearAllOfflineCache: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedSection by remember { mutableIntStateOf(0) }
-    val sections = listOf("Up Next", "History", "Offline")
+    val sections = listOf("Up Next", "History")
 
     Column(modifier = modifier.fillMaxSize()) {
         SingleChoiceSegmentedButtonRow(
@@ -121,7 +110,7 @@ fun QueueAndOfflineScreen(
                 onClearQueue = onClearQueue,
                 onAddLocalToQueue = onAddLocalToQueue
             )
-            1 -> HistoryTabContent(
+            else -> HistoryTabContent(
                 history = watchHistory,
                 onResume = { entry ->
                     onPlayVideo(
@@ -132,29 +121,13 @@ fun QueueAndOfflineScreen(
                             isLocalFile = entry.isLocalFile,
                             mimeType = entry.mimeType,
                             artworkUrl = entry.artworkUrl,
-                            category = if (entry.isLocalFile) "Local File" else "Saved Stream"
+                            category = if (entry.isLocalFile) "Local Storage" else "Saved Stream"
                         ),
                         entry.positionMs
                     )
                 },
                 onDelete = onDeleteHistoryItem,
                 onClearAll = onClearHistory
-            )
-            else -> OfflineCacheTabContent(
-                downloads = downloads.values.toList(),
-                totalCacheBytes = totalCacheBytes,
-                onPlayCached = { snap ->
-                    val sample = DirectStreamPresets.items.firstOrNull { it.url == snap.contentId }
-                    val item = sample ?: VideoItem(
-                        id = "cached_${snap.contentId.hashCode()}",
-                        title = snap.title,
-                        url = snap.contentId,
-                        category = "Cached Offline"
-                    )
-                    onPlayVideo(item, null)
-                },
-                onRemoveCache = onRemoveOfflineCache,
-                onClearAll = onClearAllOfflineCache
             )
         }
     }
@@ -317,7 +290,9 @@ private fun HistoryTabContent(
     onClearAll: () -> Unit
 ) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("history_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -390,135 +365,6 @@ private fun HistoryTabContent(
                                     .fillMaxWidth()
                                     .height(4.dp)
                                     .clip(RoundedCornerShape(2.dp))
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun OfflineCacheTabContent(
-    downloads: List<DownloadSnapshot>,
-    totalCacheBytes: Long,
-    onPlayCached: (DownloadSnapshot) -> Unit,
-    onRemoveCache: (String) -> Unit,
-    onClearAll: () -> Unit
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Rounded.Storage,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Column {
-                            Text("Offline Media Cache", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "${formatBytes(totalCacheBytes)} stored on device",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    if (downloads.isNotEmpty()) {
-                        OutlinedButton(onClick = onClearAll) {
-                            Text("Clear All")
-                        }
-                    }
-                }
-            }
-        }
-
-        if (downloads.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    icon = Icons.Rounded.DownloadDone,
-                    title = "No Offline Cached Videos",
-                    subtitle = "Tap \"Offline\" on any MP4 or HLS stream in the Library tab to cache it for playback without internet."
-                )
-            }
-        } else {
-            items(downloads, key = { it.contentId }) { snap ->
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPlayCached(snap) }
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Rounded.CloudDone,
-                                    contentDescription = null,
-                                    tint = if (snap.isCompleted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-                                )
-                                Column {
-                                    Text(
-                                        text = snap.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (snap.isCompleted) {
-                                            "Ready offline • ${formatBytes(snap.bytesDownloaded)}"
-                                        } else {
-                                            "Caching ${snap.percentDownloaded.toInt()}% • ${formatBytes(snap.bytesDownloaded)}"
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Row {
-                                IconButton(onClick = { onPlayCached(snap) }) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Play cached video")
-                                }
-                                IconButton(onClick = { onRemoveCache(snap.contentId) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove cached video")
-                                }
-                            }
-                        }
-                        if (!snap.isCompleted) {
-                            LinearProgressIndicator(
-                                progress = { (snap.percentDownloaded / 100f).coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth().height(4.dp)
                             )
                         }
                     }

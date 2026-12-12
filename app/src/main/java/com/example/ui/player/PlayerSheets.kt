@@ -194,7 +194,7 @@ fun SubtitleSettingsSheet(
                 ) {
                     Text("Subtitle Sync Delay", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = String.format("%+.1fs", offsetSeconds),
+                        text = String.format(java.util.Locale.US, "%+.1fs", offsetSeconds),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -420,7 +420,7 @@ fun SpeedAndSleepSheet(
                     val m = sleepRemainingSeconds / 60
                     val s = sleepRemainingSeconds % 60
                     Text(
-                        text = String.format("%02d:%02d left", m, s),
+                        text = String.format(java.util.Locale.US, "%02d:%02d left", m, s),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.secondary
                     )
@@ -541,10 +541,16 @@ fun OpenStreamUrlDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                val trimmedUrl = url.trim()
+                val isInsecureHttp = trimmedUrl.startsWith("http://", ignoreCase = true)
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
                     label = { Text("Video or YouTube URL (https://...)") },
+                    isError = isInsecureHttp,
+                    supportingText = if (isInsecureHttp) {
+                        { Text("Use https:// for secure playback (http:// is disabled for Play security).") }
+                    } else null,
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -582,14 +588,16 @@ fun OpenStreamUrlDialog(
             }
         },
         confirmButton = {
+            val trimmedUrl = url.trim()
+            val canPlay = trimmedUrl.isNotBlank() && !trimmedUrl.startsWith("http://", ignoreCase = true)
             Button(
                 onClick = {
-                    if (url.isNotBlank()) {
+                    if (canPlay) {
                         onPlayUrl(url, title)
                         onDismiss()
                     }
                 },
-                enabled = url.isNotBlank(),
+                enabled = canPlay,
                 modifier = Modifier.testTag("play_stream_url_button")
             ) {
                 Text("Play Now")

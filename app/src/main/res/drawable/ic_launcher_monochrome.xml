@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Cinema play prism outline + YV monogram for Android 13+ Material You themed monochrome icons -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M34,31.5 C34,27.2 38.8,24.6 42.4,26.9 L78.6,49.4 C82.0,51.5 82.0,56.5 78.6,58.6 L42.4,81.1 C38.8,83.4 34,80.8 34,76.5 Z M39.5,35.6 L39.5,72.4 L71.2,54.0 Z" />
+    <!-- Y letterform inside safe zone -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M43.2,44.8 L46.6,44.8 L49.6,51.2 L52.6,44.8 L56.0,44.8 L51.1,54.4 L51.1,62.5 L48.1,62.5 L48.1,54.4 Z" />
+    <!-- V letterform inside safe zone -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M56.2,47.2 L59.4,47.2 L62.0,56.2 L64.6,47.2 L67.8,47.2 L63.5,60.2 L60.5,60.2 Z" />
+</vector>

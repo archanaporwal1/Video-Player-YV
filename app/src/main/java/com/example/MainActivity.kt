@@ -10,12 +10,14 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.IntRect
@@ -145,6 +147,27 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            val systemDark = isSystemInDarkTheme()
+            val useDarkBars = when (themeMode) {
+                com.example.data.model.ThemeMode.DARK -> true
+                com.example.data.model.ThemeMode.LIGHT -> false
+                com.example.data.model.ThemeMode.SYSTEM -> systemDark
+            }
+            LaunchedEffect(useDarkBars) {
+                val barStyle = if (useDarkBars) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+            }
+
             YourViewTheme(themeMode = themeMode) {
                 MainAppScaffold(
                     player = player,
@@ -270,6 +293,13 @@ class MainActivity : ComponentActivity() {
                     },
                     onYouTubeError = { msg ->
                         playerViewModel.onYouTubeError(msg)
+                    },
+                    onContactSupport = { email ->
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$email"))
+                                .putExtra(Intent.EXTRA_SUBJECT, "Video Player-YV Support")
+                            startActivity(intent)
+                        }
                     }
                 )
             }

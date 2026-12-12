@@ -177,14 +177,23 @@ fun MainAppScaffold(
     onYouTubeReady: () -> Unit,
     onYouTubeStateChanged: (Boolean, Boolean, Boolean) -> Unit,
     onYouTubeProgress: (Long, Long) -> Unit,
-    onYouTubeError: (String) -> Unit
+    onYouTubeError: (String) -> Unit,
+    onContactSupport: (String) -> Unit
 ) {
+    var showWelcome by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+    var activeInfoDoc by remember { mutableStateOf<InfoDocType?>(null) }
     var selectedTab by remember { mutableIntStateOf(0) }
     var showOpenUrlDialog by remember { mutableStateOf(false) }
     var showTvGuideDialog by remember { mutableStateOf(false) }
     var showCastDeviceSheet by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var showSpeedSleepSheet by remember { mutableStateOf(false) }
+
+    androidx.activity.compose.BackHandler(
+        enabled = !showWelcome && selectedTab != 0 && !uiState.isPlayerExpanded && !uiState.isInPipMode && activeInfoDoc == null
+    ) {
+        selectedTab = 0
+    }
 
     val navItems = listOf(
         Triple("Online", Icons.Rounded.Public, "nav_online"),
@@ -193,250 +202,276 @@ fun MainAppScaffold(
         Triple("Settings", Icons.Rounded.Settings, "nav_settings")
     )
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (!uiState.isInPipMode) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val useNavRail = maxWidth >= 600.dp
+    if (showWelcome) {
+        WelcomeScreen(
+            themeMode = themeMode,
+            pauseAutoAdvance = activeInfoDoc != null,
+            onToggleTheme = {
+                val next = if (themeMode == ThemeMode.LIGHT) ThemeMode.DARK else ThemeMode.LIGHT
+                onSelectThemeMode(next)
+            },
+            onOpenDoc = { activeInfoDoc = it },
+            onContinue = { showWelcome = false }
+        )
+    } else {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (!uiState.isInPipMode) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val useNavRail = maxWidth >= 600.dp
 
-                Row(modifier = Modifier.fillMaxSize()) {
-                    if (useNavRail) {
-                        NavigationRail(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .statusBarsPadding()
-                                .navigationBarsPadding(),
-                            containerColor = MaterialTheme.colorScheme.surface
-                        ) {
-                            Spacer(Modifier.height(12.dp))
-                            navItems.forEachIndexed { idx, (label, icon, tag) ->
-                                NavigationRailItem(
-                                    selected = selectedTab == idx,
-                                    onClick = { selectedTab = idx },
-                                    icon = { Icon(icon, contentDescription = label) },
-                                    label = { Text(label) },
-                                    modifier = Modifier.testTag(tag)
-                                )
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (useNavRail) {
+                            NavigationRail(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding(),
+                                containerColor = MaterialTheme.colorScheme.surface
+                            ) {
+                                Spacer(Modifier.height(12.dp))
+                                navItems.forEachIndexed { idx, (label, icon, tag) ->
+                                    NavigationRailItem(
+                                        selected = selectedTab == idx,
+                                        onClick = { selectedTab = idx },
+                                        icon = { Icon(icon, contentDescription = label) },
+                                        label = { Text(label) },
+                                        modifier = Modifier.testTag(tag)
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    Scaffold(
-                        modifier = Modifier.weight(1f),
-                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                        topBar = {
-                            TopAppBar(
-                                title = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Image(
-                                            painter = painterResource(id = R.drawable.yv_brand_logo),
-                                            contentDescription = "Video Player-YV",
+                        Scaffold(
+                            modifier = Modifier.weight(1f),
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                            topBar = {
+                                TopAppBar(
+                                    title = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.yv_brand_logo),
+                                                contentDescription = "Video Player-YV",
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(RoundedCornerShape(9.dp))
+                                            )
+                                            Column {
+                                                Text(
+                                                    "Video Player-YV",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    "Online & Offline Player",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    },
+                                    actions = {
+                                        SafeCastRouteButton(
+                                            isCasting = uiState.isCastingRemote,
+                                            onFallbackClick = { showCastDeviceSheet = true },
                                             modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(RoundedCornerShape(9.dp))
+                                                .size(48.dp)
+                                                .testTag("topbar_cast_button")
                                         )
-                                        Column {
-                                            Text(
-                                                "Video Player-YV",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                "CastStream Pro",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary
+                                        IconButton(
+                                            onClick = { showTvGuideDialog = true },
+                                            modifier = Modifier.testTag("topbar_tv_help_button")
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.HelpOutline,
+                                                contentDescription = "How to connect TV"
                                             )
                                         }
-                                    }
-                                },
-                                actions = {
-                                    SafeCastRouteButton(
-                                        isCasting = uiState.isCastingRemote,
-                                        onFallbackClick = { showCastDeviceSheet = true },
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("topbar_cast_button")
-                                    )
-                                    IconButton(
-                                        onClick = { showTvGuideDialog = true },
-                                        modifier = Modifier.testTag("topbar_tv_help_button")
-                                    ) {
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.HelpOutline,
-                                            contentDescription = "How to connect TV"
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            val next = if (themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
-                                            onSelectThemeMode(next)
-                                        },
-                                        modifier = Modifier.testTag("topbar_theme_toggle")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (themeMode == ThemeMode.DARK) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                            contentDescription = "Toggle theme"
-                                        )
-                                    }
-                                },
-                                colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = MaterialTheme.colorScheme.surface
-                                )
-                            )
-                        },
-                        bottomBar = {
-                            Column {
-                                // Persistent Mini-Player when video is active & minimized
-                                AnimatedVisibility(
-                                    visible = uiState.currentVideo != null && !uiState.isPlayerExpanded,
-                                    enter = slideInVertically { it },
-                                    exit = slideOutVertically { it }
-                                ) {
-                                    MiniPlayerBar(
-                                        uiState = uiState,
-                                        onExpand = onExpandPlayer,
-                                        onTogglePlayPause = onTogglePlayPause,
-                                        onClose = onCloseMiniPlayer
-                                    )
-                                }
-
-                                if (!useNavRail) {
-                                    NavigationBar(
-                                        containerColor = MaterialTheme.colorScheme.surface
-                                    ) {
-                                        navItems.forEachIndexed { idx, (label, icon, tag) ->
-                                            NavigationBarItem(
-                                                selected = selectedTab == idx,
-                                                onClick = { selectedTab = idx },
-                                                icon = { Icon(icon, contentDescription = label) },
-                                                label = { Text(label) },
-                                                modifier = Modifier.testTag(tag)
+                                        IconButton(
+                                            onClick = {
+                                                val next = if (themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
+                                                onSelectThemeMode(next)
+                                            },
+                                            modifier = Modifier.testTag("topbar_theme_toggle")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (themeMode == ThemeMode.DARK) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                                contentDescription = "Toggle theme"
                                             )
+                                        }
+                                    },
+                                    colors = TopAppBarDefaults.topAppBarColors(
+                                        containerColor = MaterialTheme.colorScheme.surface
+                                    )
+                                )
+                            },
+                            bottomBar = {
+                                Column {
+                                    // Persistent Mini-Player when video is active & minimized
+                                    AnimatedVisibility(
+                                        visible = uiState.currentVideo != null && !uiState.isPlayerExpanded,
+                                        enter = slideInVertically { it },
+                                        exit = slideOutVertically { it }
+                                    ) {
+                                        MiniPlayerBar(
+                                            uiState = uiState,
+                                            onExpand = onExpandPlayer,
+                                            onTogglePlayPause = onTogglePlayPause,
+                                            onClose = onCloseMiniPlayer
+                                        )
+                                    }
+
+                                    if (!useNavRail) {
+                                        NavigationBar(
+                                            containerColor = MaterialTheme.colorScheme.surface
+                                        ) {
+                                            navItems.forEachIndexed { idx, (label, icon, tag) ->
+                                                NavigationBarItem(
+                                                    selected = selectedTab == idx,
+                                                    onClick = { selectedTab = idx },
+                                                    icon = { Icon(icon, contentDescription = label) },
+                                                    label = { Text(label) },
+                                                    modifier = Modifier.testTag(tag)
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                    ) { innerPadding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding)
-                        ) {
-                            when (selectedTab) {
-                                0 -> LibraryScreen(
-                                    isOnline = isOnline,
-                                    trailerFeed = trailerFeed,
-                                    watchHistory = watchHistory,
-                                    recentSearches = recentSearches,
-                                    currentPlayingUrl = uiState.currentVideo?.url,
-                                    onSelectCategory = onSelectTrailerCategory,
-                                    onSelectSearchScope = onSelectSearchScope,
-                                    onSearchQueryChange = onTrailerSearchQueryChange,
-                                    onSearchSubmit = onTrailerSearchSubmit,
-                                    onSelectSuggestionOrRecent = onSelectSuggestionOrRecent,
-                                    onRemoveRecentSearch = onRemoveRecentSearch,
-                                    onClearRecentSearches = onClearRecentSearches,
-                                    onRefreshTrailers = onRefreshTrailers,
-                                    onPlayVideo = onPlayVideo,
-                                    onAddToQueue = onAddToQueue,
-                                    onOpenExternalUrl = onOpenExternalUrl,
-                                    onOpenUrlDialog = { showOpenUrlDialog = true },
-                                    onOpenTvGuide = { showTvGuideDialog = true },
-                                    onSwitchToOfflineTab = { selectedTab = 1 }
-                                )
-                                1 -> OfflineScreen(
-                                    localVideos = localVideos,
-                                    watchHistory = watchHistory,
-                                    downloads = downloads,
-                                    totalCacheBytes = totalCacheBytes,
-                                    currentPlayingUrl = uiState.currentVideo?.url,
-                                    onPickLocalVideo = onPickLocalVideo,
-                                    onBrowseDeviceFiles = onBrowseDeviceFiles,
-                                    onPlayLocalVideo = onPlayLocalVideo,
-                                    onAddLocalEntityToQueue = onAddLocalEntityToQueue,
-                                    onRemoveLocalVideo = onRemoveLocalVideo,
-                                    onClearLocalVideos = onClearLocalVideos,
-                                    onPlayVideo = onPlayVideo,
-                                    onRemoveOfflineCache = onRemoveCache,
-                                    onClearAllOfflineCache = onClearAllCache
-                                )
-                                2 -> QueueAndOfflineScreen(
-                                    queue = queue,
-                                    watchHistory = watchHistory,
-                                    currentPlayingUrl = uiState.currentVideo?.url,
-                                    autoPlayNext = autoPlayNext,
-                                    repeatMode = repeatMode,
-                                    onToggleAutoPlayNext = onToggleAutoPlayNext,
-                                    onCycleRepeatMode = onCycleRepeatMode,
-                                    onPlayVideo = onPlayVideo,
-                                    onRemoveFromQueue = onRemoveFromQueue,
-                                    onClearQueue = onClearQueue,
-                                    onAddLocalToQueue = onAddLocalToQueue,
-                                    onDeleteHistoryItem = onDeleteHistoryItem,
-                                    onClearHistory = onClearHistory
-                                )
-                                else -> SettingsScreen(
-                                    themeMode = themeMode,
-                                    subtitleStyle = subtitleStyle,
-                                    totalCacheBytes = totalCacheBytes,
-                                    onSelectThemeMode = onSelectThemeMode,
-                                    onOpenSubtitleSettings = { showSubtitleSheet = true },
-                                    onOpenTvGuide = { showTvGuideDialog = true },
-                                    onClearOfflineCache = onClearAllCache
-                                )
+                        ) { innerPadding ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding)
+                            ) {
+                                when (selectedTab) {
+                                    0 -> LibraryScreen(
+                                        isOnline = isOnline,
+                                        trailerFeed = trailerFeed,
+                                        watchHistory = watchHistory,
+                                        recentSearches = recentSearches,
+                                        currentPlayingUrl = uiState.currentVideo?.url,
+                                        onSelectCategory = onSelectTrailerCategory,
+                                        onSelectSearchScope = onSelectSearchScope,
+                                        onSearchQueryChange = onTrailerSearchQueryChange,
+                                        onSearchSubmit = onTrailerSearchSubmit,
+                                        onSelectSuggestionOrRecent = onSelectSuggestionOrRecent,
+                                        onRemoveRecentSearch = onRemoveRecentSearch,
+                                        onClearRecentSearches = onClearRecentSearches,
+                                        onRefreshTrailers = onRefreshTrailers,
+                                        onPlayVideo = onPlayVideo,
+                                        onAddToQueue = onAddToQueue,
+                                        onOpenExternalUrl = onOpenExternalUrl,
+                                        onOpenUrlDialog = { showOpenUrlDialog = true },
+                                        onOpenTvGuide = { showTvGuideDialog = true },
+                                        onSwitchToOfflineTab = { selectedTab = 1 }
+                                    )
+                                    1 -> OfflineScreen(
+                                        localVideos = localVideos,
+                                        watchHistory = watchHistory,
+                                        downloads = downloads,
+                                        totalCacheBytes = totalCacheBytes,
+                                        currentPlayingUrl = uiState.currentVideo?.url,
+                                        onPickLocalVideo = onPickLocalVideo,
+                                        onBrowseDeviceFiles = onBrowseDeviceFiles,
+                                        onPlayLocalVideo = onPlayLocalVideo,
+                                        onAddLocalEntityToQueue = onAddLocalEntityToQueue,
+                                        onRemoveLocalVideo = onRemoveLocalVideo,
+                                        onClearLocalVideos = onClearLocalVideos,
+                                        onPlayVideo = onPlayVideo,
+                                        onRemoveOfflineCache = onRemoveCache,
+                                        onClearAllOfflineCache = onClearAllCache
+                                    )
+                                    2 -> QueueAndOfflineScreen(
+                                        queue = queue,
+                                        watchHistory = watchHistory,
+                                        currentPlayingUrl = uiState.currentVideo?.url,
+                                        autoPlayNext = autoPlayNext,
+                                        repeatMode = repeatMode,
+                                        onToggleAutoPlayNext = onToggleAutoPlayNext,
+                                        onCycleRepeatMode = onCycleRepeatMode,
+                                        onPlayVideo = onPlayVideo,
+                                        onRemoveFromQueue = onRemoveFromQueue,
+                                        onClearQueue = onClearQueue,
+                                        onAddLocalToQueue = onAddLocalToQueue,
+                                        onDeleteHistoryItem = onDeleteHistoryItem,
+                                        onClearHistory = onClearHistory
+                                    )
+                                    else -> SettingsScreen(
+                                        themeMode = themeMode,
+                                        subtitleStyle = subtitleStyle,
+                                        totalCacheBytes = totalCacheBytes,
+                                        onSelectThemeMode = onSelectThemeMode,
+                                        onOpenSubtitleSettings = { showSubtitleSheet = true },
+                                        onOpenTvGuide = { showTvGuideDialog = true },
+                                        onOpenInfoDoc = { activeInfoDoc = it },
+                                        onClearOfflineCache = onClearAllCache
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        // Full-Screen / PiP Video Player Overlay
-        if (uiState.isPlayerExpanded || uiState.isInPipMode) {
-            VideoPlayerScreen(
-                player = player,
-                youtubeController = youtubeController,
-                youtubeStartMs = youtubeStartMs,
-                uiState = uiState,
-                subtitleStyle = subtitleStyle,
-                onCollapse = onCollapsePlayer,
-                onTogglePlayPause = onTogglePlayPause,
-                onSeekBy = onSeekBy,
-                onSeekTo = onSeekTo,
-                onStartTemp2x = onStartTemp2x,
-                onStopTemp2x = onStopTemp2x,
-                onCycleAspectRatio = onCycleAspectRatio,
-                onToggleLock = onToggleLock,
-                onToggleLandscape = onToggleLandscape,
-                onEnterPip = onEnterPip,
-                onAdjustBrightness = onAdjustBrightness,
-                onAdjustVolume = onAdjustVolume,
-                onSetVolumeExact = onSetVolumeExact,
-                onOpenSubtitles = { showSubtitleSheet = true },
-                onOpenSpeedSleep = { showSpeedSleepSheet = true },
-                onOpenCastSheet = { showCastDeviceSheet = true },
-                onOpenCastHelp = { showTvGuideDialog = true },
-                onToggleCastPreview = onToggleCastPreview,
-                onPlayNext = onPlayNext,
-                onPlayPrev = onPlayPrev,
-                onRetry = onRetry,
-                onAcceptResume = onAcceptResume,
-                onDismissResume = onDismissResume,
-                onToggleSubtitlesEnabled = {
-                    onUpdateSubtitleStyle(subtitleStyle.copy(enabled = !subtitleStyle.enabled))
-                },
-                onYouTubeReady = onYouTubeReady,
-                onYouTubeStateChanged = onYouTubeStateChanged,
-                onYouTubeProgress = onYouTubeProgress,
-                onYouTubeError = onYouTubeError
-            )
+            // Full-Screen / PiP Video Player Overlay
+            if (uiState.isPlayerExpanded || uiState.isInPipMode) {
+                VideoPlayerScreen(
+                    player = player,
+                    youtubeController = youtubeController,
+                    youtubeStartMs = youtubeStartMs,
+                    uiState = uiState,
+                    subtitleStyle = subtitleStyle,
+                    onCollapse = onCollapsePlayer,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onSeekBy = onSeekBy,
+                    onSeekTo = onSeekTo,
+                    onStartTemp2x = onStartTemp2x,
+                    onStopTemp2x = onStopTemp2x,
+                    onCycleAspectRatio = onCycleAspectRatio,
+                    onToggleLock = onToggleLock,
+                    onToggleLandscape = onToggleLandscape,
+                    onEnterPip = onEnterPip,
+                    onAdjustBrightness = onAdjustBrightness,
+                    onAdjustVolume = onAdjustVolume,
+                    onSetVolumeExact = onSetVolumeExact,
+                    onOpenSubtitles = { showSubtitleSheet = true },
+                    onOpenSpeedSleep = { showSpeedSleepSheet = true },
+                    onOpenCastSheet = { showCastDeviceSheet = true },
+                    onOpenCastHelp = { showTvGuideDialog = true },
+                    onToggleCastPreview = onToggleCastPreview,
+                    onPlayNext = onPlayNext,
+                    onPlayPrev = onPlayPrev,
+                    onRetry = onRetry,
+                    onAcceptResume = onAcceptResume,
+                    onDismissResume = onDismissResume,
+                    onToggleSubtitlesEnabled = {
+                        onUpdateSubtitleStyle(subtitleStyle.copy(enabled = !subtitleStyle.enabled))
+                    },
+                    onYouTubeReady = onYouTubeReady,
+                    onYouTubeStateChanged = onYouTubeStateChanged,
+                    onYouTubeProgress = onYouTubeProgress,
+                    onYouTubeError = onYouTubeError
+                )
+            }
         }
     }
 
     // Dialogs & Bottom Sheets
+    activeInfoDoc?.let { doc ->
+        LegalAndHelpSheet(
+            initialDoc = doc,
+            onOpenTvGuide = {
+                showWelcome = false
+                showTvGuideDialog = true
+            },
+            onContactSupport = onContactSupport,
+            onDismiss = { activeInfoDoc = null }
+        )
+    }
+
     if (showOpenUrlDialog) {
         OpenStreamUrlDialog(
             onPlayUrl = onOpenCustomUrl,

@@ -879,7 +879,7 @@ private fun PlayerHudOverlay(
                             "Sleep: End"
                         } else {
                             val sec = uiState.sleepRemainingSeconds ?: 0
-                            String.format("Sleep %02d:%02d", sec / 60, sec % 60)
+                            String.format(java.util.Locale.US, "Sleep %02d:%02d", sec / 60, sec % 60)
                         }
                         Text(
                             text = "• $timerLabel",
@@ -1528,9 +1528,9 @@ fun formatDurationMs(ms: Long): String {
     val minutes = (totalSeconds % 3600L) / 60L
     val seconds = totalSeconds % 60L
     return if (hours > 0L) {
-        String.format("%d:%02d:%02d", hours, minutes, seconds)
+        String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
     } else {
-        String.format("%02d:%02d", minutes, seconds)
+        String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
     }
 }
 

@@ -153,9 +153,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _deviceInfoFlow = MutableStateFlow<DeviceInfo?>(null)
     val deviceInfoFlow: StateFlow<DeviceInfo?> = _deviceInfoFlow.asStateFlow()
 
-    val themeMode: StateFlow<ThemeMode> = prefsRepo.themeMode.stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5000), ThemeMode.DARK
-    )
+    private val _themeMode = MutableStateFlow(ThemeMode.DARK)
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            prefsRepo.themeMode.collect { persisted ->
+                _themeMode.value = persisted
+            }
+        }
+    }
     val autoPlayNext: StateFlow<Boolean> = prefsRepo.autoPlayNext.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), true
     )
@@ -1251,6 +1258,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setThemeMode(mode: ThemeMode) {
+        _themeMode.value = mode
         viewModelScope.launch { prefsRepo.setThemeMode(mode) }
     }
 

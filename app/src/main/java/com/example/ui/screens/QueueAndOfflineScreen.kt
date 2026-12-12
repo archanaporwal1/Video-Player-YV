@@ -409,6 +409,6 @@ private fun EmptyStateCard(
 fun formatBytes(bytes: Long): String {
     if (bytes <= 0L) return "0 MB"
     val mb = bytes / (1024.0 * 1024.0)
-    return if (mb >= 1024.0) String.format("%.2f GB", mb / 1024.0)
-    else String.format("%.1f MB", mb)
+    return if (mb >= 1024.0) String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+    else String.format(java.util.Locale.US, "%.1f MB", mb)
 }

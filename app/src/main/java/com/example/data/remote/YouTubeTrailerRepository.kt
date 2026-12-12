@@ -415,8 +415,8 @@ class YouTubeTrailerRepository {
 
     private fun formatViewCount(views: Long): String {
         return when {
-            views >= 1_000_000L -> String.format("%.1fM views", views / 1_000_000.0)
-            views >= 1_000L -> String.format("%.1fK views", views / 1_000.0)
+            views >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM views", views / 1_000_000.0)
+            views >= 1_000L -> String.format(java.util.Locale.US, "%.1fK views", views / 1_000.0)
             else -> "$views views"
         }
     }

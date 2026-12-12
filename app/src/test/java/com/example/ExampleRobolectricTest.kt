@@ -1,18 +1,25 @@
 package com.example
 
+import android.Manifest
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.local.LocalVideoEntity
@@ -74,12 +81,51 @@ class ExampleRobolectricTest {
     @get:Rule
     val ruleChain: RuleChain = RuleChain.outerRule(serviceRule).around(composeRule)
 
+    private fun dismissWelcomeScreenIfVisible() {
+        composeRule.waitForIdle()
+        if (composeRule.onAllNodesWithTag("welcome_continue_button").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithTag("welcome_continue_button").performScrollTo().performClick()
+            composeRule.waitForIdle()
+        }
+    }
+
     @Test
     fun `read app name and package id from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
         assertEquals("Video Player-YV", appName)
+        assertTrue(appName.length <= 30)
         assertEquals("in.videoplayer.yourview", context.packageName)
+    }
+
+    @Test
+    fun `manifest permissions cleartext setting and adaptive launcher icons comply with google play`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pm = context.packageManager
+        val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+        val requested = pkgInfo.requestedPermissions?.toSet().orEmpty()
+
+        val prohibitedOrBroad = setOf(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            "android.permission.READ_MEDIA_IMAGES",
+            "android.permission.READ_MEDIA_VIDEO",
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO
+        )
+        prohibitedOrBroad.forEach { perm ->
+            assertFalse("Unexpected permission $perm", perm in requested)
+        }
+
+        val appInfo = pm.getApplicationInfo(context.packageName, 0)
+        assertEquals(0, appInfo.flags and ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC)
+
+        assertNotNull(ContextCompat.getDrawable(context, R.mipmap.ic_launcher))
+        assertNotNull(ContextCompat.getDrawable(context, R.mipmap.ic_launcher_round))
+        assertNotNull(ContextCompat.getDrawable(context, R.drawable.ic_launcher_foreground))
+        assertNotNull(ContextCompat.getDrawable(context, R.drawable.ic_launcher_monochrome))
+        assertNotNull(ContextCompat.getDrawable(context, R.drawable.yv_brand_logo))
     }
 
     @Test
@@ -129,8 +175,69 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `main activity launches and navigates across online offline queue and settings tabs`() {
+    fun `welcome screen theme toggle privacy terms help sheets and settings integration work`() {
         composeRule.waitForIdle()
+
+        // Welcome screen should render on launch
+        composeRule.onNodeWithTag("welcome_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("Video Player-YV").assertIsDisplayed()
+        composeRule.onNodeWithTag("welcome_continue_button").performScrollTo().assertIsDisplayed()
+
+        // Quick Dark / Light theme toggle on Welcome screen
+        composeRule.onNodeWithTag("welcome_theme_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Light").assertIsDisplayed()
+        composeRule.onNodeWithTag("welcome_theme_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Dark").assertIsDisplayed()
+
+        // Open Privacy Policy from Welcome footer and switch tabs across Terms & Help
+        composeRule.onNodeWithTag("welcome_privacy_button").performScrollTo().performClick()
+        composeRule.waitUntil(3_000L) {
+            composeRule.onAllNodesWithText("Privacy Policy").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("legal_help_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("Privacy Policy").assertIsDisplayed()
+        composeRule.onNodeWithText("2. Zero-Permission Local Media Access").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("doc_tab_TERMS_OF_USE").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Terms of Use").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("doc_tab_HELP_GUIDE").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Help & User Guide").assertIsDisplayed()
+        composeRule.onNodeWithText("yourview.in@gmail.com", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("help_open_tv_guide_button").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("close_legal_sheet_button").performClick()
+        composeRule.waitForIdle()
+
+        // Continue to main screen and verify Settings Privacy/Terms/Help + Dark Mode switch
+        composeRule.onNodeWithTag("welcome_continue_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_settings").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_lazy_column").performScrollToNode(hasTestTag("dark_mode_switch"))
+        composeRule.onNodeWithTag("dark_mode_switch").assertIsDisplayed()
+        composeRule.onNodeWithTag("dark_mode_switch").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Light theme active").assertIsDisplayed()
+        composeRule.onNodeWithTag("dark_mode_switch").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Dark theme active").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_lazy_column").performScrollToNode(hasTestTag("settings_privacy_button"))
+        composeRule.onNodeWithTag("settings_privacy_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("legal_help_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("Privacy Policy").assertIsDisplayed()
+    }
+
+    @Test
+    fun `main activity launches and navigates across online offline queue and settings tabs`() {
+        dismissWelcomeScreenIfVisible()
 
         // Verify 4 top-level tabs exist
         composeRule.onNodeWithTag("nav_online").assertIsDisplayed()
@@ -183,7 +290,9 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("theme_chip_DARK").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Customize Subtitles & Load .SRT/.VTT").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_lazy_column")
+            .performScrollToNode(hasText("Customize Subtitles & Load .SRT/.VTT"))
+        composeRule.onNodeWithText("Customize Subtitles & Load .SRT/.VTT").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Audio & Subtitles").assertIsDisplayed()
         composeRule.onNodeWithTag("subtitle_delay_plus").performScrollTo().performClick()
@@ -192,14 +301,16 @@ class ExampleRobolectricTest {
 
     @Test
     fun `player overlay touch lock aspect ratio and tv remote preview function cleanly`() {
-        composeRule.waitForIdle()
+        dismissWelcomeScreenIfVisible()
 
         // Launch TV guide -> Open TV Remote preview
         composeRule.onNodeWithTag("how_to_connect_tv_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("How to Connect Your TV").assertIsDisplayed()
         composeRule.onNodeWithText("Open TV Remote").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000L) {
+            composeRule.onAllNodesWithText("Back to Phone View").fetchSemanticsNodes().isNotEmpty()
+        }
 
         // Verify CastRemoteView renders and can return to phone player view
         composeRule.onNodeWithText("Back to Phone View").performScrollTo().assertIsDisplayed()
@@ -224,7 +335,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `topbar cast button opens smart tv sheet and search scope filters switch cleanly`() {
-        composeRule.waitForIdle()
+        dismissWelcomeScreenIfVisible()
 
         // Tap top bar Cast button -> unified Smart TV Device Sheet opens
         composeRule.onNodeWithTag("topbar_cast_button").performClick()

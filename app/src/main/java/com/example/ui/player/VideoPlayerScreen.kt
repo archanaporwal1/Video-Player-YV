@@ -186,6 +186,12 @@ fun VideoPlayerScreen(
     var horizontalSeekTargetMs by remember { mutableStateOf<Long?>(null) }
     var horizontalSeekDeltaMs by remember { mutableLongStateOf(0L) }
 
+    LaunchedEffect(uiState.currentVideo?.id) {
+        isScrubbing = false
+        horizontalSeekTargetMs = null
+        horizontalSeekDeltaMs = 0L
+    }
+
     BackHandler(enabled = !uiState.isInPipMode) {
         when {
             uiState.isScreenLocked -> Unit // Ignore accidental back while touch locked
@@ -681,8 +687,9 @@ fun VideoPlayerScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
+                                val errorVideo = uiState.currentVideo
                                 Text(
-                                    text = "Playback Restricted",
+                                    text = if (errorVideo?.isYouTube == true) "Playback Restricted" else "Unable to Play URL",
                                     color = GoldPrimary,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
@@ -718,12 +725,12 @@ fun VideoPlayerScreen(
                                         Text("Next Video", color = Color.White)
                                     }
                                 }
-                                if (uiState.currentVideo?.isYouTube == true) {
+                                if (errorVideo?.isYouTube == true) {
                                     FilledTonalButton(
                                         onClick = {
                                             runCatching {
                                                 context.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, Uri.parse(uiState.currentVideo.url))
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(errorVideo.url))
                                                 )
                                             }
                                         },
@@ -738,6 +745,27 @@ fun VideoPlayerScreen(
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Text("Open in YouTube")
+                                    }
+                                } else if (errorVideo != null && !errorVideo.isLocalFile && errorVideo.url.startsWith("http", ignoreCase = true)) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(errorVideo.url))
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("error_open_browser_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Open in Browser")
                                     }
                                 }
                             }

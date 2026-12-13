@@ -96,6 +96,23 @@ class YouTubeTrailerRepository {
         }.getOrDefault(emptyList())
     }
 
+    suspend fun fetchYouTubeVideoMetadata(videoId: String): Pair<String, String>? = withContext(Dispatchers.IO) {
+        if (videoId.length != 11) return@withContext null
+        return@withContext runCatching {
+            val encoded = URLEncoder.encode("https://www.youtube.com/watch?v=$videoId", "UTF-8")
+            val body = httpGet(
+                url = "https://www.youtube.com/oembed?url=$encoded&format=json",
+                useDesktopAgent = false,
+                connectTimeoutMs = 3_000,
+                readTimeoutMs = 4_000
+            )
+            val json = JSONObject(body)
+            val title = json.optString("title").trim()
+            val author = json.optString("author_name").trim()
+            if (title.isNotBlank()) title to author else null
+        }.getOrNull()
+    }
+
     suspend fun searchTrailers(
         rawQuery: String,
         scope: SearchScope = SearchScope.ALL_VIDEOS

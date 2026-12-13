@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.StreamUrlHelper
 import com.example.ui.player.PlayerViewModel
 import com.example.ui.player.PlayerViewModelFactory
 import com.example.ui.screens.MainAppScaffold
@@ -39,6 +40,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) {
+            handleIncomingIntent(intent)
+        }
 
         setContent {
             val themeMode by playerViewModel.themeMode.collectAsStateWithLifecycle()
@@ -312,6 +316,34 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S) {
             if (state.isPlayerExpanded && state.isPlaying) {
                 enterPipNow(state.videoWidth, state.videoHeight, null)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        intent ?: return
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val dataUri = intent.data ?: return
+                val scheme = dataUri.scheme?.lowercase().orEmpty()
+                if (scheme == "http" || scheme == "https" || scheme == "rtsp") {
+                    playerViewModel.openCustomUrl(dataUri.toString(), "")
+                } else {
+                    playerViewModel.openLocalVideoUri(dataUri)
+                }
+            }
+            Intent.ACTION_SEND -> {
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+                val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
+                if (StreamUrlHelper.isLikelyPlayableUrl(sharedText)) {
+                    playerViewModel.openCustomUrl(sharedText, subject)
+                }
             }
         }
     }

@@ -189,6 +189,12 @@ fun MainAppScaffold(
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var showSpeedSleepSheet by remember { mutableStateOf(false) }
 
+    androidx.compose.runtime.LaunchedEffect(uiState.isPlayerExpanded) {
+        if (uiState.isPlayerExpanded && showWelcome) {
+            showWelcome = false
+        }
+    }
+
     androidx.activity.compose.BackHandler(
         enabled = !showWelcome && selectedTab != 0 && !uiState.isPlayerExpanded && !uiState.isInPipMode && activeInfoDoc == null
     ) {
@@ -362,6 +368,7 @@ fun MainAppScaffold(
                                         onClearRecentSearches = onClearRecentSearches,
                                         onRefreshTrailers = onRefreshTrailers,
                                         onPlayVideo = onPlayVideo,
+                                        onPlayUrl = { url -> onOpenCustomUrl(url, "") },
                                         onAddToQueue = onAddToQueue,
                                         onOpenExternalUrl = onOpenExternalUrl,
                                         onOpenUrlDialog = { showOpenUrlDialog = true },

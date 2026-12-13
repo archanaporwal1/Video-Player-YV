@@ -28,8 +28,11 @@ import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Https
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -69,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,8 +80,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.DirectStreamPresets
 import com.example.data.model.SleepTimerOption
+import com.example.data.model.StreamUrlHelper
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.VideoItem
+import com.example.data.model.extractYouTubeVideoId
 import com.example.media.CastDiscoveryState
 import com.example.ui.theme.TealAccent
 import kotlin.math.roundToInt
@@ -519,6 +525,7 @@ private fun GuideRow(
     }
 }
 
+@Suppress("DEPRECATION")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OpenStreamUrlDialog(
@@ -527,6 +534,13 @@ fun OpenStreamUrlDialog(
 ) {
     var url by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
+
+    val normalizedUrl = StreamUrlHelper.normalizePlayableUrl(url)
+    val ytId = extractYouTubeVideoId(normalizedUrl)
+    val isSupported = normalizedUrl.isNotBlank() && StreamUrlHelper.hasSupportedScheme(normalizedUrl)
+    val isInsecureHttp = ytId == null && StreamUrlHelper.isCleartextHttp(normalizedUrl)
+    val canPlay = isSupported && !isInsecureHttp
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -537,25 +551,65 @@ fun OpenStreamUrlDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    "Paste any YouTube trailer link, MP4, MKV, WebM, or HLS (.m3u8) stream URL.",
+                    "Paste any YouTube link, movie MP4, MKV, WebM, DASH (.mpd), or HLS (.m3u8) URL.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                val trimmedUrl = url.trim()
-                val isInsecureHttp = trimmedUrl.startsWith("http://", ignoreCase = true)
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
-                    label = { Text("Video or YouTube URL (https://...)") },
+                    label = { Text("Video or YouTube URL") },
+                    placeholder = { Text("https://... or youtu.be/...") },
                     isError = isInsecureHttp,
-                    supportingText = if (isInsecureHttp) {
-                        { Text("Use https:// for secure playback (http:// is disabled for Play security).") }
-                    } else null,
+                    supportingText = when {
+                        isInsecureHttp -> {
+                            { Text("Unencrypted http:// is blocked for Play security. Tap \"Switch to https://\" below.") }
+                        }
+                        url.isNotBlank() && !isSupported -> {
+                            { Text("Enter a full video link such as https://... or youtu.be/...") }
+                        }
+                        isSupported -> {
+                            { Text("Detected: ${StreamUrlHelper.describeFormatLabel(normalizedUrl, ytId)}") }
+                        }
+                        else -> null
+                    },
+                    trailingIcon = {
+                        if (url.isNotBlank()) {
+                            IconButton(onClick = { url = "" }) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Clear URL")
+                            }
+                        } else {
+                            IconButton(
+                                onClick = {
+                                    clipboard.getText()?.text?.let { pasted ->
+                                        if (pasted.isNotBlank()) url = pasted.trim()
+                                    }
+                                },
+                                modifier = Modifier.testTag("paste_stream_url_button")
+                            ) {
+                                Icon(Icons.Rounded.ContentPaste, contentDescription = "Paste URL from clipboard")
+                            }
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("stream_url_input")
                 )
+
+                if (isInsecureHttp) {
+                    FilledTonalButton(
+                        onClick = { url = StreamUrlHelper.upgradeToHttps(url) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("upgrade_https_button")
+                    ) {
+                        Icon(Icons.Rounded.Https, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Switch to https://")
+                    }
+                }
+
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -588,12 +642,10 @@ fun OpenStreamUrlDialog(
             }
         },
         confirmButton = {
-            val trimmedUrl = url.trim()
-            val canPlay = trimmedUrl.isNotBlank() && !trimmedUrl.startsWith("http://", ignoreCase = true)
             Button(
                 onClick = {
                     if (canPlay) {
-                        onPlayUrl(url, title)
+                        onPlayUrl(normalizedUrl, title)
                         onDismiss()
                     }
                 },

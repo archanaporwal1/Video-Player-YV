@@ -45,6 +45,7 @@ import com.example.data.model.DirectStreamPresets
 import com.example.data.model.RepeatModeOption
 import com.example.data.model.SearchScope
 import com.example.data.model.SleepTimerOption
+import com.example.data.model.StreamUrlHelper
 import com.example.data.model.SubtitleCue
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.ThemeMode
@@ -56,7 +57,6 @@ import com.example.media.CastDiscoveryState
 import com.example.media.CastSupport
 import com.example.media.PlaybackService
 import com.example.media.SubtitleParser
-import com.example.ui.player.YouTubePlayerController
 import androidx.mediarouter.media.MediaRouter
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
@@ -211,6 +211,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private data class PendingPlayRequest(
+        val video: VideoItem,
+        val expandPlayer: Boolean,
+        val autoResumeMs: Long?,
+        val preserveCastRemote: Boolean
+    )
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var activeController: MediaController? = null
     private var externalSubtitleCues: List<SubtitleCue> = emptyList()
@@ -218,12 +225,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var speedBeforeTemp2x: Float = 1.0f
     private var sleepTimerJob: Job? = null
     private var positionTickerJob: Job? = null
+    private var playJob: Job? = null
     private var trailerFetchJob: Job? = null
     private var searchDebounceJob: Job? = null
     private var suggestionDebounceJob: Job? = null
     private var lastHistorySaveMs: Long = 0L
     private var optimisticSeekUntilElapsedMs: Long = 0L
-    private var pendingPlayRequest: Triple<VideoItem, Boolean, Long?>? = null
+    private var pendingPlayRequest: PendingPlayRequest? = null
     private var activeYouTubeStartMs: Long = 0L
     private var manualCastPreview: Boolean = false
 
@@ -326,8 +334,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         override fun onPlayerError(error: PlaybackException) {
             _uiState.update {
                 it.copy(
+                    isPlaying = false,
                     isBuffering = false,
-                    playbackError = error.localizedMessage ?: "Unable to play this video source."
+                    playbackError = formatExoPlaybackError(error)
                 )
             }
         }
@@ -379,6 +388,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        if (StreamUrlHelper.isLikelyPlayableUrl(trimmed)) {
+            _trailerFeed.update { it.copy(suggestions = emptyList(), isLoadingSuggestions = false) }
+            return
+        }
+
         if (trimmed.length < 2) {
             _trailerFeed.update { it.copy(suggestions = emptyList(), isLoadingSuggestions = false) }
             return
@@ -406,7 +420,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (_trailerFeed.value.searchScope == scope) return
         _trailerFeed.update { it.copy(searchScope = scope) }
         val clean = _trailerFeed.value.searchQuery.trim()
-        if (clean.isNotBlank()) {
+        if (clean.isNotBlank() && !StreamUrlHelper.isLikelyPlayableUrl(clean)) {
             searchDebounceJob?.cancel()
             executeYouTubeSearch(clean, saveToRecent = false)
         }
@@ -439,6 +453,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val clean = queryInput.trim()
         if (clean.isBlank()) {
             selectTrailerCategory(_trailerFeed.value.selectedCategory)
+            return
+        }
+        if (StreamUrlHelper.isLikelyPlayableUrl(clean)) {
+            _trailerFeed.update { it.copy(suggestions = emptyList(), isLoadingSuggestions = false) }
+            openCustomUrl(clean, "")
             return
         }
         _trailerFeed.update { it.copy(suggestions = emptyList(), isLoadingSuggestions = false) }
@@ -545,12 +564,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     _playerFlow.value = controller
                     _deviceInfoFlow.value = controller.deviceInfo
                     syncPlayerSnapshot()
-                    pendingPlayRequest?.let { (video, expand, resumeMs) ->
+                    pendingPlayRequest?.let { req ->
                         pendingPlayRequest = null
-                        playVideo(video, expand, resumeMs)
+                        playVideo(
+                            video = req.video,
+                            expandPlayer = req.expandPlayer,
+                            autoResumeMs = req.autoResumeMs,
+                            preserveCastRemote = req.preserveCastRemote
+                        )
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to connect MediaController", e)
+                    controllerFuture = null
+                    val failedPending = pendingPlayRequest
+                    pendingPlayRequest = null
+                    if (failedPending != null || _uiState.value.currentVideo?.isYouTube == false) {
+                        _uiState.update {
+                            it.copy(
+                                isBuffering = false,
+                                isPlaying = false,
+                                playbackError = "Unable to connect to playback engine. Tap Retry."
+                            )
+                        }
+                    }
                 }
             },
             ContextCompat.getMainExecutor(appContext)
@@ -603,6 +639,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         autoResumeMs: Long? = null,
         preserveCastRemote: Boolean = false
     ) {
+        playJob?.cancel()
         val ytId = video.youtubeVideoId ?: extractYouTubeVideoId(video.url)
         if (!video.isLocalFile && !ytId.isNullOrBlank()) {
             playYouTubeTrailer(
@@ -610,30 +647,60 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 videoId = ytId,
                 expandPlayer = expandPlayer,
                 autoResumeMs = autoResumeMs,
-                preserveCastRemote = preserveCastRemote
+                preserveCastRemote = preserveCastRemote,
+                forceReloadWebView = false
             )
             return
         }
 
-        // Switching to ExoPlayer: pause YouTube WebView if active
-        youtubeController.pause()
+        // Switching to ExoPlayer: stop any pending/playing YouTube WebView
+        youtubeController.stopAndClear()
 
+        val initialPos = (autoResumeMs ?: 0L).coerceAtLeast(0L)
         val player = activeController ?: run {
-            pendingPlayRequest = Triple(video, expandPlayer, autoResumeMs)
+            pendingPlayRequest = PendingPlayRequest(video, expandPlayer, autoResumeMs, preserveCastRemote)
             _uiState.update {
                 it.copy(
                     currentVideo = video,
                     isPlayerExpanded = expandPlayer,
-                    playbackError = null,
+                    isPlaying = false,
                     isBuffering = true,
+                    currentPositionMs = initialPos,
+                    durationMs = 0L,
+                    bufferedPositionMs = 0L,
+                    playbackError = null,
                     isScreenLocked = false,
-                    isCastingRemote = preserveCastRemote || manualCastPreview || it.isCastingRemote
+                    isCastingRemote = preserveCastRemote || manualCastPreview || it.isCastingRemote,
+                    embeddedAudioTracks = emptyList(),
+                    embeddedTextTracks = emptyList()
                 )
             }
             connectToService()
             return
         }
-        viewModelScope.launch {
+
+        _uiState.update {
+            it.copy(
+                currentVideo = video,
+                isPlayerExpanded = expandPlayer,
+                isPlaying = false,
+                isBuffering = true,
+                currentPositionMs = initialPos,
+                durationMs = 0L,
+                bufferedPositionMs = 0L,
+                playbackError = null,
+                externalSubtitleName = null,
+                externalSubtitleCount = 0,
+                activeSubtitleText = null,
+                isScreenLocked = false,
+                isTemp2xActive = false,
+                isCastingRemote = preserveCastRemote || manualCastPreview || it.isCastingRemote,
+                embeddedAudioTracks = emptyList(),
+                embeddedTextTracks = emptyList()
+            )
+        }
+
+        playJob = viewModelScope.launch {
             val saved = repository.getSavedPosition(video.url)
             val promptPos = if (autoResumeMs != null) {
                 null
@@ -646,16 +713,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             externalSubtitleCues = emptyList()
             embeddedCueText = null
 
+            val inferredMime = StreamUrlHelper.inferMimeType(video.url, video.mimeType)
             val mediaItem = MediaItem.Builder()
                 .setMediaId(video.id)
                 .setUri(Uri.parse(video.url))
                 .apply {
-                    val inferredMime = when {
-                        !video.mimeType.isNullOrBlank() -> video.mimeType
-                        video.url.contains(".m3u8", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
-                        video.url.contains(".mp4", ignoreCase = true) -> MimeTypes.VIDEO_MP4
-                        else -> null
-                    }
                     if (inferredMime != null) setMimeType(inferredMime)
                 }
                 .setMediaMetadata(
@@ -671,12 +733,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 .build()
 
-            player.setMediaItem(mediaItem)
-            if (autoResumeMs != null && autoResumeMs > 0L) {
-                player.seekTo(autoResumeMs)
-            }
+            val startPos = autoResumeMs?.takeIf { it > 0L } ?: C.TIME_UNSET
+            player.setMediaItem(mediaItem, startPos)
             val normalSpeed = speedBeforeTemp2x
             player.playbackParameters = PlaybackParameters(normalSpeed)
+            player.playWhenReady = true
             player.prepare()
             player.play()
 
@@ -694,7 +755,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     playbackSpeed = normalSpeed
                 )
             }
-            repository.savePlaybackProgress(video, autoResumeMs ?: 0L, 0L)
+            repository.savePlaybackProgress(video, initialPos, 0L)
         }
     }
 
@@ -703,13 +764,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         videoId: String,
         expandPlayer: Boolean,
         autoResumeMs: Long?,
-        preserveCastRemote: Boolean = false
+        preserveCastRemote: Boolean = false,
+        forceReloadWebView: Boolean = false
     ) {
+        playJob?.cancel()
         // Stop ExoPlayer so audio never overlaps
         activeController?.pause()
         activeController?.clearMediaItems()
 
-        viewModelScope.launch {
+        playJob = viewModelScope.launch {
             val saved = repository.getSavedPosition(video.url)
             val promptPos = if (autoResumeMs != null) {
                 null
@@ -745,7 +808,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     embeddedTextTracks = emptyList()
                 )
             }
-            youtubeController.loadVideo(videoId, activeYouTubeStartMs)
+            if (forceReloadWebView) {
+                youtubeController.retryLoad(videoId, activeYouTubeStartMs)
+            } else {
+                youtubeController.loadVideo(videoId, activeYouTubeStartMs)
+            }
             youtubeController.setPlaybackSpeed(normalSpeed)
             repository.savePlaybackProgress(video, activeYouTubeStartMs, 0L)
         }
@@ -861,27 +928,105 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun retryCurrentVideo() {
         val current = _uiState.value.currentVideo ?: return
-        playVideo(current, expandPlayer = _uiState.value.isPlayerExpanded, autoResumeMs = _uiState.value.currentPositionMs)
+        val resumeAt = _uiState.value.currentPositionMs.coerceAtLeast(0L)
+        val ytId = current.youtubeVideoId ?: extractYouTubeVideoId(current.url)
+        if (!current.isLocalFile && !ytId.isNullOrBlank()) {
+            playYouTubeTrailer(
+                video = current.copy(youtubeVideoId = ytId),
+                videoId = ytId,
+                expandPlayer = _uiState.value.isPlayerExpanded,
+                autoResumeMs = resumeAt,
+                preserveCastRemote = _uiState.value.isCastingRemote,
+                forceReloadWebView = true
+            )
+        } else {
+            playVideo(
+                video = current,
+                expandPlayer = _uiState.value.isPlayerExpanded,
+                autoResumeMs = resumeAt,
+                preserveCastRemote = _uiState.value.isCastingRemote
+            )
+        }
     }
 
-    fun openCustomUrl(urlInput: String, titleInput: String) {
-        val cleanUrl = urlInput.trim()
-        if (cleanUrl.isBlank()) return
-        val title = titleInput.trim().ifBlank {
-            Uri.parse(cleanUrl).lastPathSegment?.substringBefore("?")?.ifBlank { "Network Stream" }
-                ?: "Network Stream"
+    fun openCustomUrl(urlInput: String, titleInput: String = "") {
+        val cleanUrl = StreamUrlHelper.normalizePlayableUrl(urlInput)
+        if (cleanUrl.isBlank() || !StreamUrlHelper.hasSupportedScheme(cleanUrl)) {
+            _uiState.update {
+                it.copy(
+                    currentVideo = it.currentVideo ?: VideoItem(
+                        id = "url_invalid",
+                        title = titleInput.trim().ifBlank { "Stream URL" },
+                        url = urlInput.trim()
+                    ),
+                    isPlayerExpanded = true,
+                    isPlaying = false,
+                    isBuffering = false,
+                    playbackError = "Enter a valid video or YouTube URL (https://..., .mp4, .m3u8, .mpd)."
+                )
+            }
+            return
         }
-        val isHls = cleanUrl.contains(".m3u8", ignoreCase = true)
+
+        val ytId = extractYouTubeVideoId(cleanUrl)
+        if (ytId == null && StreamUrlHelper.isCleartextHttp(cleanUrl)) {
+            val fallbackItem = VideoItem(
+                id = "url_http_${cleanUrl.hashCode()}",
+                title = titleInput.trim().ifBlank { StreamUrlHelper.inferDisplayTitle(cleanUrl, null) },
+                url = cleanUrl,
+                isLocalFile = false,
+                category = "HTTP URL"
+            )
+            _uiState.update {
+                it.copy(
+                    currentVideo = fallbackItem,
+                    isPlayerExpanded = true,
+                    isPlaying = false,
+                    isBuffering = false,
+                    playbackError = "Unencrypted http:// streams are blocked for Play security. Try upgrading this link to https:// or open in browser."
+                )
+            }
+            return
+        }
+
+        val resolvedTitle = titleInput.trim().ifBlank {
+            StreamUrlHelper.inferDisplayTitle(cleanUrl, ytId)
+        }
+        val inferredMime = if (ytId == null) StreamUrlHelper.inferMimeType(cleanUrl) else null
+        val isHls = inferredMime == MimeTypes.APPLICATION_M3U8
+        val artwork = if (ytId != null) "https://i.ytimg.com/vi/$ytId/hqdefault.jpg" else ""
+        val itemId = "url_${UUID.randomUUID()}"
         val item = VideoItem(
-            id = "url_${UUID.randomUUID()}",
-            title = title,
+            id = itemId,
+            title = resolvedTitle,
             url = cleanUrl,
             isLocalFile = false,
-            mimeType = if (isHls) MimeTypes.APPLICATION_M3U8 else null,
-            category = if (isHls) "HLS • URL" else "Stream • URL",
-            isHls = isHls
+            mimeType = inferredMime,
+            artworkUrl = artwork,
+            category = StreamUrlHelper.describeFormatLabel(cleanUrl, ytId),
+            isHls = isHls,
+            youtubeVideoId = ytId
         )
         playVideo(item, expandPlayer = true)
+
+        if (ytId != null && titleInput.trim().isBlank()) {
+            viewModelScope.launch {
+                val meta = trailerRepository.fetchYouTubeVideoMetadata(ytId)
+                if (meta != null) {
+                    val (realTitle, authorName) = meta
+                    val current = _uiState.value.currentVideo
+                    if (current != null && current.id == itemId) {
+                        val updated = current.copy(
+                            title = realTitle,
+                            channelName = authorName,
+                            category = if (authorName.isNotBlank()) authorName else current.category
+                        )
+                        _uiState.update { it.copy(currentVideo = updated) }
+                        repository.savePlaybackProgress(updated, _uiState.value.currentPositionMs, _uiState.value.durationMs)
+                    }
+                }
+            }
+        }
     }
 
     fun openLocalVideoUri(uri: Uri) {
@@ -1482,8 +1627,33 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun formatExoPlaybackError(error: PlaybackException): String {
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED ->
+                "This http:// URL uses unencrypted traffic, which is blocked for security. Try https:// instead."
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                "The video server rejected this URL (HTTP error). Verify the link is a direct, public video stream."
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                "Network error or timeout while loading the stream URL. Check internet and tap Retry."
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
+                "Video file or stream URL was not found."
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ->
+                "Unsupported format or web page link. Paste a direct MP4, MKV, WebM, HLS (.m3u8), DASH (.mpd), or YouTube link — or open it in Browser."
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED ->
+                "This device could not decode the video codec in this URL."
+            else -> error.localizedMessage?.takeIf { it.isNotBlank() && it != "Source error" }
+                ?: "Unable to play this video URL. Verify it points directly to a video or stream."
+        }
+    }
+
     override fun onCleared() {
         saveCurrentProgressNow()
+        playJob?.cancel()
         positionTickerJob?.cancel()
         sleepTimerJob?.cancel()
         trailerFetchJob?.cancel()

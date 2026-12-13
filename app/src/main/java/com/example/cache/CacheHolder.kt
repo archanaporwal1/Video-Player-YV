@@ -22,9 +22,11 @@ import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadNotificationHelper
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
+import com.example.data.model.StreamUrlHelper
 import com.example.data.model.VideoItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,7 +80,7 @@ object CacheHolder {
     val totalCacheBytes: StateFlow<Long> = _totalCacheBytes.asStateFlow()
 
     @Volatile
-    private var pollingStarted = false
+    private var pollingJob: Job? = null
 
     fun getDatabaseProvider(context: Context): StandaloneDatabaseProvider {
         return databaseProvider ?: synchronized(this) {
@@ -132,10 +134,11 @@ object CacheHolder {
     fun getDownloadManager(context: Context): DownloadManager {
         return downloadManager ?: synchronized(this) {
             downloadManager ?: run {
+                val appCtx = context.applicationContext
                 val manager = DownloadManager(
-                    context.applicationContext,
-                    getDatabaseProvider(context),
-                    getDownloadCache(context),
+                    appCtx,
+                    getDatabaseProvider(appCtx),
+                    getDownloadCache(appCtx),
                     getHttpDataSourceFactory(),
                     Executors.newFixedThreadPool(2)
                 ).apply {
@@ -147,41 +150,47 @@ object CacheHolder {
                         download: Download,
                         finalException: Exception?
                     ) {
-                        refreshSnapshots(context, downloadManager)
+                        scope.launch { refreshSnapshots(appCtx, downloadManager) }
                     }
 
                     override fun onDownloadRemoved(
                         downloadManager: DownloadManager,
                         download: Download
                     ) {
-                        refreshSnapshots(context, downloadManager)
+                        scope.launch { refreshSnapshots(appCtx, downloadManager) }
                     }
                 })
                 downloadManager = manager
-                refreshSnapshots(context, manager)
-                startPolling(context, manager)
+                scope.launch { refreshSnapshots(appCtx, manager) }
                 manager
             }
         }
     }
 
-    private fun startPolling(context: Context, manager: DownloadManager) {
-        if (pollingStarted) return
-        pollingStarted = true
-        scope.launch {
+    private fun ensurePollingWhileActive(context: Context, manager: DownloadManager) {
+        if (pollingJob?.isActive == true) return
+        pollingJob = scope.launch {
             while (isActive) {
-                refreshSnapshots(context, manager)
                 delay(800)
+                val hasActive = refreshSnapshots(context, manager)
+                if (!hasActive) break
             }
         }
     }
 
-    private fun refreshSnapshots(context: Context, manager: DownloadManager) {
+    private fun refreshSnapshots(context: Context, manager: DownloadManager): Boolean {
         val map = linkedMapOf<String, DownloadSnapshot>()
+        var hasActive = false
         val cursor = manager.downloadIndex.getDownloads()
         cursor.use {
             while (it.moveToNext()) {
                 val dl = it.download
+                if (dl.state == Download.STATE_DOWNLOADING ||
+                    dl.state == Download.STATE_QUEUED ||
+                    dl.state == Download.STATE_RESTARTING
+                ) {
+                    hasActive = true
+                }
                 val title = dl.request.data.toString(Charsets.UTF_8).ifBlank { dl.request.id }
                 map[dl.request.id] = DownloadSnapshot(
                     contentId = dl.request.id,
@@ -195,20 +204,27 @@ object CacheHolder {
         }
         _downloads.value = map
         _totalCacheBytes.value = getDownloadCache(context).cacheSpace
+        if (hasActive) {
+            ensurePollingWhileActive(context, manager)
+        }
+        return hasActive
     }
 
     fun cacheVideo(context: Context, video: VideoItem) {
         if (video.isLocalFile || video.url.isBlank()) return
         val appContext = context.applicationContext
-        // Ensure manager initialized
-        getDownloadManager(appContext)
+        val manager = getDownloadManager(appContext)
         val uri = Uri.parse(video.url)
         val titleBytes = video.title.toByteArray(Charsets.UTF_8)
+        val inferredMime = StreamUrlHelper.inferMimeType(video.url, video.mimeType)
 
-        if (video.isHls || video.url.contains(".m3u8", ignoreCase = true)) {
+        if (inferredMime == MimeTypes.APPLICATION_M3U8 ||
+            inferredMime == MimeTypes.APPLICATION_MPD ||
+            inferredMime == MimeTypes.APPLICATION_SS
+        ) {
             val mediaItem = MediaItem.Builder()
                 .setUri(uri)
-                .setMimeType(MimeTypes.APPLICATION_M3U8)
+                .setMimeType(inferredMime)
                 .build()
             val helper = DownloadHelper.forMediaItem(
                 appContext,
@@ -225,13 +241,14 @@ object CacheHolder {
                         request,
                         false
                     )
+                    ensurePollingWhileActive(appContext, manager)
                     helper.release()
                 }
 
                 override fun onPrepareError(helper: DownloadHelper, e: IOException) {
-                    Log.w(TAG, "HLS prepare error, falling back to direct request", e)
+                    Log.w(TAG, "Adaptive stream prepare error, falling back to direct request", e)
                     val fallbackRequest = DownloadRequest.Builder(video.url, uri)
-                        .setMimeType(MimeTypes.APPLICATION_M3U8)
+                        .setMimeType(inferredMime)
                         .setData(titleBytes)
                         .build()
                     DownloadService.sendAddDownload(
@@ -240,12 +257,13 @@ object CacheHolder {
                         fallbackRequest,
                         false
                     )
+                    ensurePollingWhileActive(appContext, manager)
                     helper.release()
                 }
             })
         } else {
             val request = DownloadRequest.Builder(video.url, uri)
-                .setMimeType(video.mimeType ?: MimeTypes.VIDEO_MP4)
+                .setMimeType(inferredMime ?: MimeTypes.VIDEO_MP4)
                 .setData(titleBytes)
                 .build()
             DownloadService.sendAddDownload(
@@ -254,6 +272,7 @@ object CacheHolder {
                 request,
                 false
             )
+            ensurePollingWhileActive(appContext, manager)
         }
     }
 

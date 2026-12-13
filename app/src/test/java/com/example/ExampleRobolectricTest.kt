@@ -371,4 +371,38 @@ class ExampleRobolectricTest {
         prefs.removeRecentSearch("Dune 2")
         assertEquals(listOf("Interstellar trailer"), prefs.recentSearches.first())
     }
+
+    @Test
+    fun `stream url dialog upgrades http link to https and plays video from url`() {
+        dismissWelcomeScreenIfVisible()
+
+        // Open Stream URL dialog and paste an http:// direct MP4 link -> Switch to https:// -> Play Now
+        composeRule.onNodeWithTag("open_url_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("stream_url_input").performTextInput("http://download.blender.org/durian/trailer/sintel_trailer-720p.mp4")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("upgrade_https_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("stream_title_input").performScrollTo().performTextInput("Sintel Movie URL")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("play_stream_url_button").performClick()
+
+        composeRule.waitUntil(5_000L) {
+            composeRule.onAllNodesWithText("Sintel Movie URL").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Sintel Movie URL").assertIsDisplayed()
+        composeRule.onNodeWithTag("player_back_button").performClick()
+        composeRule.waitForIdle()
+
+        // Paste a YouTube short URL in Online search bar -> Direct URL card appears -> Play URL opens player
+        composeRule.onNodeWithTag("online_lazy_column").performScrollToNode(hasTestTag("trailer_search_input"))
+        composeRule.onNodeWithTag("trailer_search_input").performTextInput("youtu.be/dQw4w9WgXcQ")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("direct_url_play_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("play_pasted_url_button").performClick()
+        composeRule.waitUntil(5_000L) {
+            composeRule.onAllNodesWithTag("player_back_button").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("player_back_button").assertIsDisplayed()
+    }
 }

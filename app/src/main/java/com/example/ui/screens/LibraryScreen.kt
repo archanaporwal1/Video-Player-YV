@@ -73,8 +73,10 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.local.WatchHistoryEntity
 import com.example.data.model.SearchScope
+import com.example.data.model.StreamUrlHelper
 import com.example.data.model.TrailerCategory
 import com.example.data.model.VideoItem
+import com.example.data.model.extractYouTubeVideoId
 import com.example.ui.player.TrailerFeedState
 import com.example.ui.player.formatDurationMs
 
@@ -94,6 +96,7 @@ fun LibraryScreen(
     onClearRecentSearches: () -> Unit,
     onRefreshTrailers: () -> Unit,
     onPlayVideo: (VideoItem, Long?) -> Unit,
+    onPlayUrl: (String) -> Unit,
     onAddToQueue: (VideoItem) -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onOpenUrlDialog: () -> Unit,
@@ -314,7 +317,7 @@ fun LibraryScreen(
                 OutlinedTextField(
                     value = trailerFeed.searchQuery,
                     onValueChange = onSearchQueryChange,
-                    placeholder = { Text("Search any movie, trailer, or video...") },
+                    placeholder = { Text("Search movie or paste video URL...") },
                     leadingIcon = {
                         Icon(Icons.Rounded.Search, contentDescription = null)
                     },
@@ -348,6 +351,63 @@ fun LibraryScreen(
                         .fillMaxWidth()
                         .testTag("trailer_search_input")
                 )
+
+                if (StreamUrlHelper.isLikelyPlayableUrl(trailerFeed.searchQuery)) {
+                    val detectedUrl = StreamUrlHelper.normalizePlayableUrl(trailerFeed.searchQuery)
+                    val ytId = extractYouTubeVideoId(detectedUrl)
+                    val formatLabel = StreamUrlHelper.describeFormatLabel(detectedUrl, ytId)
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                RoundedCornerShape(16.dp)
+                            )
+                            .testTag("direct_url_play_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "$formatLabel Detected",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = detectedUrl,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    onPlayUrl(detectedUrl)
+                                },
+                                modifier = Modifier.testTag("play_pasted_url_button")
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Play URL")
+                            }
+                        }
+                    }
+                }
             }
         }
 

@@ -1,9 +1,11 @@
 package com.example
 
+import androidx.media3.common.MimeTypes
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.DirectStreamPresets
 import com.example.data.model.RepeatModeOption
 import com.example.data.model.SearchScope
+import com.example.data.model.StreamUrlHelper
 import com.example.data.model.TrailerCategory
 import com.example.data.model.extractYouTubeVideoId
 import com.example.media.CastDiscoveryState
@@ -65,6 +67,56 @@ class YourViewPlayerTest {
         val defaultDiscovery = CastDiscoveryState()
         assertTrue(defaultDiscovery.routes.isEmpty())
         assertNull(defaultDiscovery.activeDeviceName)
+    }
+
+    @Test
+    fun streamUrlHelperNormalizesAndDetectsFormatsCorrectly() {
+        assertEquals(
+            "dQw4w9WgXcQ",
+            extractYouTubeVideoId("https://m.youtube.com/live/dQw4w9WgXcQ?feature=share")
+        )
+        assertEquals(
+            "dQw4w9WgXcQ",
+            extractYouTubeVideoId("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ")
+        )
+        assertEquals(
+            "https://youtu.be/dQw4w9WgXcQ",
+            StreamUrlHelper.normalizePlayableUrl("Watch this video: http://youtu.be/dQw4w9WgXcQ")
+        )
+        assertEquals(
+            "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+            StreamUrlHelper.normalizePlayableUrl("test-streams.mux.dev/x36xhzz/x36xhzz.m3u8")
+        )
+        assertEquals(
+            "https://www.dropbox.com/s/xyz/movie.mp4?dl=1",
+            StreamUrlHelper.normalizePlayableUrl("https://www.dropbox.com/s/xyz/movie.mp4?dl=0")
+        )
+        assertEquals(
+            "https://drive.google.com/uc?export=download&id=1AbCdEfGhIjK",
+            StreamUrlHelper.normalizePlayableUrl("https://drive.google.com/file/d/1AbCdEfGhIjK/view?usp=sharing")
+        )
+
+        assertTrue(StreamUrlHelper.isLikelyPlayableUrl("https://example.com/movie.mp4"))
+        assertTrue(StreamUrlHelper.isLikelyPlayableUrl("youtu.be/dQw4w9WgXcQ"))
+        assertFalse(StreamUrlHelper.isLikelyPlayableUrl("Dune 2 official trailer"))
+        assertFalse(StreamUrlHelper.isLikelyPlayableUrl("Dr. Strange"))
+
+        assertEquals(
+            MimeTypes.APPLICATION_M3U8,
+            StreamUrlHelper.inferMimeType("https://cdn.example.com/master.m3u8?token=123")
+        )
+        assertEquals(
+            MimeTypes.APPLICATION_MPD,
+            StreamUrlHelper.inferMimeType("https://cdn.example.com/stream.mpd?auth=xyz")
+        )
+        assertEquals(
+            MimeTypes.VIDEO_MATROSKA,
+            StreamUrlHelper.inferMimeType("https://cdn.example.com/film.mkv")
+        )
+        assertEquals(
+            MimeTypes.VIDEO_MP4,
+            StreamUrlHelper.inferMimeType("https://cdn.example.com/trailer.mp4?quality=hd")
+        )
     }
 
     @Test

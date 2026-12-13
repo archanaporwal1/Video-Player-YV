@@ -42,37 +42,87 @@ class YouTubePlayerController {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var webView: WebView? = null
     private var isIframeReady = false
+    private var hasLoadFailure = false
     private var pendingVideoId: String? = null
     private var pendingStartSeconds: Float = 0f
     private var pendingSpeed: Float = 1.0f
 
-    internal fun attachWebView(view: WebView) {
+    internal fun attachWebView(view: WebView, initialVideoId: String, initialStartMs: Long) {
         webView = view
         isIframeReady = false
+        hasLoadFailure = false
+        pendingVideoId = initialVideoId
+        pendingStartSeconds = (initialStartMs.coerceAtLeast(0L) / 1000f)
     }
 
-    internal fun markReady() {
+    internal fun markReady(readyVideoId: String?) {
         isIframeReady = true
-        val vid = pendingVideoId
-        if (!vid.isNullOrBlank()) {
-            loadVideo(vid, (pendingStartSeconds * 1000f).toLong())
+        hasLoadFailure = false
+        val targetVid = pendingVideoId
+        if (!targetVid.isNullOrBlank() && targetVid != readyVideoId) {
+            loadVideo(targetVid, (pendingStartSeconds * 1000f).toLong())
         }
         if (pendingSpeed != 1.0f) {
             setPlaybackSpeed(pendingSpeed)
         }
     }
 
+    internal fun markError() {
+        hasLoadFailure = true
+    }
+
     internal fun detach() {
         webView = null
         isIframeReady = false
+        hasLoadFailure = false
     }
 
     fun loadVideo(videoId: String, startPositionMs: Long = 0L) {
-        pendingVideoId = videoId
+        val cleanId = sanitizeVideoId(videoId)
+        pendingVideoId = cleanId
         pendingStartSeconds = (startPositionMs.coerceAtLeast(0L) / 1000f)
+        if (hasLoadFailure && webView != null) {
+            reloadHtml(cleanId, startPositionMs)
+            return
+        }
         if (!isIframeReady) return
-        val safeId = videoId.replace("'", "")
-        evalJs("window.yvLoadVideo && window.yvLoadVideo('$safeId', $pendingStartSeconds);")
+        evalJs("window.yvLoadVideo && window.yvLoadVideo('$cleanId', $pendingStartSeconds);")
+    }
+
+    fun retryLoad(videoId: String, startPositionMs: Long = 0L) {
+        val cleanId = sanitizeVideoId(videoId)
+        pendingVideoId = cleanId
+        pendingStartSeconds = (startPositionMs.coerceAtLeast(0L) / 1000f)
+        if (!isIframeReady || hasLoadFailure) {
+            reloadHtml(cleanId, startPositionMs)
+        } else {
+            evalJs("window.yvLoadVideo && window.yvLoadVideo('$cleanId', $pendingStartSeconds);")
+        }
+    }
+
+    fun stopAndClear() {
+        pendingVideoId = null
+        pendingStartSeconds = 0f
+        if (isIframeReady) {
+            evalJs("window.yvPause && window.yvPause();")
+        }
+    }
+
+    private fun reloadHtml(videoId: String, startPositionMs: Long) {
+        mainHandler.post {
+            val view = webView ?: return@post
+            isIframeReady = false
+            hasLoadFailure = false
+            runCatching {
+                view.loadDataWithBaseURL(
+                    APP_EMBED_ORIGIN,
+                    buildYouTubeIframeHtml(videoId, startPositionMs),
+                    "text/html",
+                    "utf-8",
+                    APP_EMBED_ORIGIN
+                )
+            }
+        }
     }
 
     fun play() {
@@ -113,6 +163,9 @@ class YouTubePlayerController {
             }
         }
     }
+
+    private fun sanitizeVideoId(raw: String): String =
+        raw.replace(Regex("[^A-Za-z0-9_-]"), "")
 }
 
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
@@ -137,9 +190,9 @@ fun YouTubePlayerView(
     val bridge = remember(controller) {
         object {
             @JavascriptInterface
-            fun onPlayerReady() {
+            fun onPlayerReady(loadedVideoId: String?) {
                 mainHandler.post {
-                    controller.markReady()
+                    controller.markReady(loadedVideoId)
                     currentOnReady()
                 }
             }
@@ -168,20 +221,21 @@ fun YouTubePlayerView(
             @JavascriptInterface
             fun onPlayerError(code: Int) {
                 val msg = when (code) {
-                    2 -> "Invalid YouTube video ID."
+                    -10 -> "Unable to load YouTube player. Check internet connection and tap Retry."
+                    2 -> "Invalid YouTube video URL or ID."
                     5 -> "HTML5 playback error in embedded player."
-                    100 -> "This video is unavailable or removed."
+                    100 -> "This video is unavailable, private, or removed."
                     101, 150, 152, 153 -> "This channel restricts in-app playback. Try Next Video or open it directly in YouTube."
                     else -> "YouTube playback error (code $code)."
                 }
                 mainHandler.post {
+                    controller.markError()
                     currentOnError(code, msg)
                 }
             }
         }
     }
 
-    val initialHtml = remember { buildYouTubeIframeHtml() }
     val loadedVideoRef = remember { arrayOf<String?>(null) }
 
     BoxWithConstraints(
@@ -226,7 +280,7 @@ fun YouTubePlayerView(
                 scaleY = max(fillScale, stretchScaleY)
             }
         ) {
-            var webViewRef: WebView? = remember { null }
+            val webViewRef = remember { arrayOfNulls<WebView>(1) }
 
             AndroidView(
                 factory = { ctx ->
@@ -267,25 +321,25 @@ fun YouTubePlayerView(
                                 error: WebResourceError?
                             ) {
                                 if (request?.isForMainFrame == true) {
+                                    controller.markError()
                                     currentOnError(-1, "Unable to load YouTube player. Check internet connection.")
                                 }
                             }
                         }
 
                         addJavascriptInterface(bridge, "YVBridge")
-                        controller.attachWebView(this)
+                        controller.attachWebView(this, videoId, startPositionMs)
                         loadedVideoRef[0] = videoId
-                        controller.loadVideo(videoId, startPositionMs)
 
                         // App domain origin & historyUrl ensure YouTube receives valid Referer + Origin headers (fixes Error 152/153)
                         loadDataWithBaseURL(
                             APP_EMBED_ORIGIN,
-                            initialHtml,
+                            buildYouTubeIframeHtml(videoId, startPositionMs),
                             "text/html",
                             "utf-8",
                             APP_EMBED_ORIGIN
                         )
-                        webViewRef = this
+                        webViewRef[0] = this
                     }
                 },
                 modifier = Modifier.fillMaxSize()
@@ -302,9 +356,11 @@ fun YouTubePlayerView(
                 onDispose {
                     controller.detach()
                     runCatching {
-                        webViewRef?.stopLoading()
-                        webViewRef?.removeJavascriptInterface("YVBridge")
-                        webViewRef?.destroy()
+                        webViewRef[0]?.stopLoading()
+                        webViewRef[0]?.onPause()
+                        webViewRef[0]?.removeJavascriptInterface("YVBridge")
+                        webViewRef[0]?.destroy()
+                        webViewRef[0] = null
                     }
                 }
             }
@@ -312,7 +368,10 @@ fun YouTubePlayerView(
     }
 }
 
-private fun buildYouTubeIframeHtml(): String = """
+private fun buildYouTubeIframeHtml(initialVideoId: String, initialStartMs: Long): String {
+    val safeInitialId = initialVideoId.replace(Regex("[^A-Za-z0-9_-]"), "")
+    val safeStartSec = (initialStartMs.coerceAtLeast(0L) / 1000f)
+    return """
 <!DOCTYPE html>
 <html>
 <head>
@@ -339,15 +398,33 @@ private fun buildYouTubeIframeHtml(): String = """
 </head>
 <body>
 <div id="player"></div>
-<script src="https://www.youtube.com/iframe_api"></script>
 <script>
   var APP_ORIGIN = '$APP_EMBED_ORIGIN';
   var ytPlayer = null;
   var progressTimer = null;
-  var pendingVideoId = null;
-  var pendingStartSec = 0;
+  var initWatchdog = null;
+  var pendingVideoId = '$safeInitialId';
+  var pendingStartSec = $safeStartSec;
   var fallbackAttemptedForVideo = null;
   var currentHost = 'https://www.youtube.com';
+
+  function clearWatchdog() {
+    if (initWatchdog) {
+      clearTimeout(initWatchdog);
+      initWatchdog = null;
+    }
+  }
+
+  window.yvNotifyScriptError = function() {
+    clearWatchdog();
+    if (window.YVBridge) window.YVBridge.onPlayerError(-10);
+  };
+
+  initWatchdog = setTimeout(function() {
+    if (!ytPlayer && window.YVBridge) {
+      window.YVBridge.onPlayerError(-10);
+    }
+  }, 12000);
 
   function createPlayer(hostUrl) {
     currentHost = hostUrl;
@@ -362,14 +439,18 @@ private fun buildYouTubeIframeHtml(): String = """
       document.body.appendChild(div);
     }
 
+    var createdForId = pendingVideoId || '';
+    var createdStartSec = Math.floor(pendingStartSec || 0);
+
     ytPlayer = new YT.Player('player', {
       width: '100%',
       height: '100%',
       host: hostUrl,
-      videoId: pendingVideoId || '',
+      videoId: createdForId,
       playerVars: {
         autoplay: 1,
         playsinline: 1,
+        start: createdStartSec > 0 ? createdStartSec : undefined,
         controls: 0,
         disablekb: 1,
         fs: 0,
@@ -383,23 +464,27 @@ private fun buildYouTubeIframeHtml(): String = """
       },
       events: {
         onReady: function(event) {
+          clearWatchdog();
           try {
             var iframeEl = event.target.getIframe();
             if (iframeEl) {
               iframeEl.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
             }
           } catch (e) {}
-          if (pendingVideoId) {
+          if (pendingVideoId && pendingVideoId !== createdForId) {
             event.target.loadVideoById({ videoId: pendingVideoId, startSeconds: pendingStartSec || 0 });
+          } else if (pendingVideoId && typeof event.target.playVideo === 'function') {
+            try { event.target.playVideo(); } catch (e) {}
           }
           startProgressLoop();
-          if (window.YVBridge) window.YVBridge.onPlayerReady();
+          if (window.YVBridge) window.YVBridge.onPlayerReady(createdForId);
         },
         onStateChange: function(event) {
           if (window.YVBridge) window.YVBridge.onPlayerState(event.data);
           emitProgressNow();
         },
         onError: function(event) {
+          clearWatchdog();
           var code = event.data;
           if ((code === 152 || code === 153 || code === 150 || code === 101) &&
               pendingVideoId &&
@@ -418,6 +503,7 @@ private fun buildYouTubeIframeHtml(): String = """
   }
 
   function onYouTubeIframeAPIReady() {
+    clearWatchdog();
     createPlayer('https://www.youtube.com');
   }
 
@@ -474,6 +560,8 @@ private fun buildYouTubeIframeHtml(): String = """
     }
   };
 </script>
+<script src="https://www.youtube.com/iframe_api" onerror="window.yvNotifyScriptError()"></script>
 </body>
 </html>
 """.trimIndent()
+}
